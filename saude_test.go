@@ -63,7 +63,7 @@ func TestEstadoDizComoAndaATranscricao(t *testing.T) {
 	b.Anotar(ctx, "transcricao_problema", `whisper.cpp: exec: "whisper-cli": executable file not found`)
 	l = linhas()
 	ultima := l[len(l)-1]
-	if !strings.HasPrefix(ultima, "transcrição: PARADA — whisper.cpp: exec") || !strings.Contains(ultima, "whatsapp-reader verificar") {
+	if !strings.HasPrefix(ultima, "transcrição: PARADA — whisper.cpp: exec") || !strings.Contains(ultima, "whatsapp-bridge verificar") {
 		t.Errorf("com problema, a linha devia dizer PARADA e o que rodar: %q", ultima)
 	}
 }

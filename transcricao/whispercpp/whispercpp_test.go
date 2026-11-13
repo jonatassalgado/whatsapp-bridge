@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kapstanhq/whatsapp-reader/transcricao"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao"
 )
 
 /* A whisper-cli destes testes é o próprio binário de teste: com WHISPER_FALSO

@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/kapstanhq/whatsapp-reader/transcricao"
-	"github.com/kapstanhq/whatsapp-reader/transcricao/ffmpeg"
-	"github.com/kapstanhq/whatsapp-reader/transcricao/whispercpp"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao/ffmpeg"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao/whispercpp"
 )
 
 // Compila, mas não roda: precisa da whisper-cli, do ffmpeg e de um modelo.

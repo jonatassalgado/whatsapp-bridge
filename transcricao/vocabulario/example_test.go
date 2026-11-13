@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/kapstanhq/whatsapp-reader/transcricao/vocabulario"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao/vocabulario"
 )
 
 // Três fontes, do menos para o mais importante: a dica sai com o nome do

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 /* Um binário, dois modos. `serve` fica vivo e grava; `mcp` é curto e só lê.
@@ -13,13 +14,34 @@ import (
 func dirPadrao() string {
 	casa, err := os.UserHomeDir()
 	if err != nil {
-		return ".whatsapp-reader"
+		return ".whatsapp-bridge"
 	}
-	return filepath.Join(casa, ".kapstan", "whatsapp-reader")
+	// Até a 0.2 o projeto se chamava whatsapp-reader e morava aqui. Quem já
+	// pareou continua na pasta antiga: trocar de pasta seria parear de novo e
+	// perder o histórico.
+	antiga := filepath.Join(casa, ".kapstan", "whatsapp-reader")
+	if _, err := os.Stat(antiga); err == nil {
+		return antiga
+	}
+	return filepath.Join(casa, ".whatsapp-bridge")
+}
+
+// As variáveis WHATSAPP_READER_* do nome antigo valem quando a nova não foi
+// definida: a configuração de quem já usa não quebra com a troca de nome.
+func herdarAmbienteAntigo() {
+	for _, kv := range os.Environ() {
+		nome, valor, _ := strings.Cut(kv, "=")
+		if resto, ok := strings.CutPrefix(nome, "WHATSAPP_READER_"); ok {
+			if _, tem := os.LookupEnv("WHATSAPP_BRIDGE_" + resto); !tem {
+				os.Setenv("WHATSAPP_BRIDGE_"+resto, valor)
+			}
+		}
+	}
 }
 
 func main() {
-	dir := os.Getenv("WHATSAPP_READER_DIR")
+	herdarAmbienteAntigo()
+	dir := os.Getenv("WHATSAPP_BRIDGE_DIR")
 	if dir == "" {
 		dir = dirPadrao()
 	}
@@ -31,7 +53,11 @@ func main() {
 
 	switch cmd {
 	case "serve":
-		if err := Servir(dir); err != nil {
+		o, err := lerOpcoesServir(os.Args[2:])
+		if err == nil {
+			err = Servir(dir, o)
+		}
+		if err != nil {
 			fmt.Fprintln(os.Stderr, "erro:", err)
 			os.Exit(1)
 		}
@@ -50,6 +76,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, "erro:", err)
 			os.Exit(1)
 		}
+	case "canal":
+		if err := Canal(dir, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "erro:", err)
+			os.Exit(1)
+		}
 	case "verificar":
 		if err := Verificar(dir, os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "erro:", err)
@@ -61,9 +92,12 @@ func main() {
 			os.Exit(1)
 		}
 	default:
-		fmt.Println(`whatsapp-reader ` + versaoAtual() + ` · as suas conversas, no seu computador
+		fmt.Println(`whatsapp-bridge ` + versaoAtual() + ` · as suas conversas, no seu computador
 
   serve          mantém a conexão viva e grava o que chega
+                 --numero <telefone> pareia por código, sem QR
+                 --canais liga o modo canal (postagem sem prévia, só em canal da conta)
+  canal          lista, cria e posta em canais (precisa do serve --canais)
   mcp            serve as tools para o agente (lê o banco)
   estado         diz se a ponte está de pé, conectada, e desde quando parou
   nao-contatar   quem não pode receber mensagem: sem argumento lista;
@@ -78,6 +112,6 @@ func main() {
   vai, antes de sair. Disparo em massa não existe aqui: não há como pedir.
 
   os dados ficam em ` + dir + `
-  outro lugar: variável WHATSAPP_READER_DIR`)
+  outro lugar: variável WHATSAPP_BRIDGE_DIR`)
 	}
 }

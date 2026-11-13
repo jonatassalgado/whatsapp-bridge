@@ -1,39 +1,49 @@
-# whatsapp-reader
+# whatsapp-bridge
 
-**Lê as suas conversas do WhatsApp e as entrega a um agente por MCP. Manda uma
-mensagem por vez, e só depois de você ver o texto e para quem vai.**
+**Uma ponte entre o WhatsApp e um agente (Claude Code, ou qualquer cliente MCP).
+Lê as suas conversas; manda uma mensagem por vez, só depois de alguém ver o
+texto e para quem vai; e, num segundo modo desligado por padrão, posta sozinho
+nos canais que a própria conta administra.**
 
-> *WhatsApp bridge exposing MCP tools. Reading is unrestricted; sending is one
-> message at a time, gated on a preview the operator must be shown first. Bulk
-> messaging is not a missing feature — it is refused by design and cannot be
-> expressed by the API. Voice notes are downloaded and transcribed locally
-> (whisper.cpp) or, opt-in, through an OpenAI-compatible API. Written for a
-> Portuguese-language plugin; docs below are in Portuguese.*
+> *WhatsApp bridge for agents, over MCP and a small CLI. Reading is unrestricted.
+> Conversation mode sends one message to one person, gated on a preview a human
+> must see first; bulk messaging to people cannot be expressed by the API. Channel
+> mode (off unless `serve --canais`) posts on its own, but only to WhatsApp
+> Channels the account owns or admins, under hourly and daily caps. Voice notes are
+> transcribed locally (whisper.cpp) or through an OpenAI-compatible API. Go over
+> whatsmeow, no CGO. Docs are in Portuguese.*
 
----
+Até a versão 0.2 o projeto se chamava `whatsapp-reader` e servia só à
+[Oficina Kapstan](https://kapstan.com.br/oficina), o pack de skills do corretor
+de imóveis. Quem já usa não perde nada: a pasta antiga (`~/.kapstan/whatsapp-reader`)
+continua sendo lida, e as variáveis `WHATSAPP_READER_*` valem quando a
+`WHATSAPP_BRIDGE_*` correspondente não foi definida.
 
-## Não procure aqui o que ele não faz
+## Os dois modos
 
-Se você chegou querendo **disparar mensagem, automatizar atendimento ou responder
-cliente sozinho**, este não é o projeto — e não é falta de tempo de implementar.
+```
+modo conversa   pessoa a pessoa      prévia obrigatória, uma por vez     sempre ligado
+modo canal      só canal da conta    sem prévia, com tetos por hora/dia  serve --canais
+```
 
-Enviar em massa é o que faz uma conta de WhatsApp ser bloqueada, e quem usa isto
-atende do número pessoal, onde estão os clientes dele. Então o disparo não é
-desencorajado: **ele não tem como ser expresso.** `enviar_mensagem` aceita **uma**
-conversa — não uma lista —, exige o código de uma prévia que foi mostrada antes, e
-recusa grupo, canal e lista de transmissão pelo tipo do destinatário.
+**Modo conversa** — o de sempre. Enviar em massa é o que faz uma conta de
+WhatsApp ser bloqueada, e quem usa este modo atende do próprio número, onde estão
+os clientes. Então o disparo para pessoas não é desencorajado: **ele não tem como
+ser expresso.** `enviar_mensagem` aceita **uma** conversa — não uma lista —, exige
+o código de uma prévia que foi mostrada antes, e recusa grupo, canal e lista de
+transmissão pelo tipo do destinatário. O que sai por ele é sempre texto de uma
+pessoa para outra, com o nome de quem recebe na tela antes de sair.
 
-O que sai daqui é sempre texto de uma pessoa para outra, com o nome de quem
-recebe na tela antes de sair.
+**Modo canal** — para publicar. Um canal do WhatsApp é público por natureza:
+quem segue escolheu seguir, e ninguém recebe nada sem ter pedido. Por isso este
+modo posta sem prévia, para um agendador ou script rodar sem ninguém olhando —
+mas **só em canal que a própria conta administra** (dono ou admin), nunca em
+pessoa, grupo ou lista. Ele vem desligado: sem `serve --canais`, as rotas nem
+existem. Detalhes em [Modo canal](#modo-canal).
 
-## Para que existe
-
-Ele serve à [Oficina Kapstan](https://kapstan.com.br/oficina) — um pack de dez
-skills para corretor de imóveis. Sem ele, o corretor cola a conversa na mão, e
-tudo funciona igual. Com ele, o agente lê a conversa direto.
-
-**O conector é opcional em todo o pack.** Nenhuma skill exige, e é o contrato
-delas que garante isso.
+**Use um número dedicado para o modo canal**, não o pessoal: quem segue não vê o
+número do admin, mas uma conta que posta por automação corre o risco de ser
+restringida, e o número pessoal é o que menos se pode perder.
 
 ## O que é, e o que não é
 
@@ -115,26 +125,26 @@ em amd64 e arm64, na página de releases. Para compilar, precisa de Go. **Não
 precisa de compilador C**: o driver SQLite é `modernc.org/sqlite`, em Go puro.
 
 ```sh
-git clone https://github.com/kapstanhq/whatsapp-reader
-cd whatsapp-reader
-CGO_ENABLED=0 go build -o whatsapp-reader .
+git clone https://github.com/jonatassalgado/whatsapp-bridge
+cd whatsapp-bridge
+CGO_ENABLED=0 go build -o whatsapp-bridge .
 ```
 
 Compilação cruzada funciona de qualquer máquina para qualquer alvo:
 
 ```sh
-CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o whatsapp-reader-mac .
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o whatsapp-bridge-mac .
 ```
 
 ## Usar
 
 ```sh
-whatsapp-reader serve          # janela própria: mantém a conexão e grava
-whatsapp-reader mcp            # o que o agente executa: só lê o banco
-whatsapp-reader estado         # a ponte está de pé? conectada? parada desde quando?
-whatsapp-reader nao-contatar   # quem não pode receber mensagem
-whatsapp-reader verificar      # o que a transcrição de áudio precisa, e se está instalado
-whatsapp-reader vocabulario    # os nomes que ajudam a transcrição, e de onde vêm
+whatsapp-bridge serve          # janela própria: mantém a conexão e grava
+whatsapp-bridge mcp            # o que o agente executa: só lê o banco
+whatsapp-bridge estado         # a ponte está de pé? conectada? parada desde quando?
+whatsapp-bridge nao-contatar   # quem não pode receber mensagem
+whatsapp-bridge verificar      # o que a transcrição de áudio precisa, e se está instalado
+whatsapp-bridge vocabulario    # os nomes que ajudam a transcrição, e de onde vêm
 ```
 
 O `estado` sai com **1** quando a ponte não está no ar, para quem quiser chamá-lo
@@ -164,7 +174,7 @@ qual dos dois casos é.
 
 **Para ele voltar sozinho depois de um reboot**, o caminho é o agendador do
 sistema — Tarefa Agendada no Windows (gatilho "ao fazer logon", ação
-`whatsapp-reader serve`), ou um `launchd` com `KeepAlive` no macOS. Sem isso,
+`whatsapp-bridge serve`), ou um `launchd` com `KeepAlive` no macOS. Sem isso,
 a disciplina de reabrir a janela é a única coisa entre a conta e mais uma semana
 de silêncio, e ela já falhou uma vez aqui. No Windows, `schtasks /create` pode
 responder *Acesso negado* sem elevação; um atalho para o binário, com `serve`
@@ -185,8 +195,37 @@ disco assim que serve: é credencial.
 Registrar no Claude Code:
 
 ```sh
-claude mcp add whatsapp -- /caminho/para/whatsapp-reader mcp
+claude mcp add whatsapp -- /caminho/para/whatsapp-bridge mcp
 ```
+
+## Modo canal
+
+```sh
+whatsapp-bridge serve --canais                      # liga o modo canal no daemon
+whatsapp-bridge serve --canais --numero +5551...    # 1ª vez: pareia por código, sem QR
+whatsapp-bridge canal listar                        # canais que a conta segue ou administra
+whatsapp-bridge canal criar "Cumbia em POA" --descricao "…" --foto capa.jpg
+whatsapp-bridge canal postar 1203…@newsletter --texto "…" --imagem cartaz.jpg --chave evento-123
+```
+
+- **Pareamento por código.** Com `--numero`, o `serve` mostra oito letras em vez
+  do QR. No celular: *Aparelhos conectados › Conectar um aparelho › Conectar com
+  número de telefone*. Serve para servidor sem tela e para número que só vive num
+  app (um número virtual no WhatsApp Business, por exemplo).
+- **Só canal da conta.** Antes de postar, a ponte lê o canal e confere o papel da
+  conta. Seguidor não posta; pessoa, grupo e lista são recusados pelo tipo.
+- **Tetos** (contados do banco, reiniciar não zera): 60 s entre duas postagens,
+  4 por canal por hora, 12 por hora somando os canais, 40 em 24 h, e o mesmo
+  texto no mesmo canal só uma vez em 24 h. Os números moram no topo de
+  `canais.go`, e a recusa diz qual deles barrou.
+- **`--chave`** torna a postagem idempotente: repetir a mesma chave no mesmo canal
+  devolve a postagem que já saiu, sem postar de novo. Quem chama pode tentar de
+  novo depois de um timeout sem medo de duplicar.
+- **Imagem** JPEG ou PNG até 5 MB, com o texto como legenda.
+- **Tudo fica registrado** na tabela `postagens`: o que saiu e o que foi recusado,
+  com o motivo.
+- **O celular precisa aparecer.** Um aparelho vinculado cai quando o celular
+  principal fica cerca de 14 dias sem se conectar. O `estado` mostra a queda.
 
 ## As tools
 
@@ -237,7 +276,7 @@ por isso. Agora a chave é guardada na hora em que a mensagem chega. Os áudios
 recebidos antes desta versão continuam só com o rótulo: a chave deles já se foi.
 
 **O que entra na fila:** áudio de conversa individual dos últimos 7 dias
-(`WHATSAPP_READER_MIDIA_DIAS`). Grupo e áudio mais antigo têm a chave guardada,
+(`WHATSAPP_BRIDGE_MIDIA_DIAS`). Grupo e áudio mais antigo têm a chave guardada,
 mas não são baixados. Visualização única não guarda nem a chave — quem mandou
 escolheu que não ficasse.
 
@@ -265,8 +304,8 @@ nesta ordem:
 Para saber o que falta, e se a sua máquina acompanha:
 
 ```sh
-whatsapp-reader verificar            # peça por peça, com a dica de instalação
-whatsapp-reader verificar nota.ogg   # transcreve e mede: "0:42 de áudio em 0:31 (0,7× a duração)"
+whatsapp-bridge verificar            # peça por peça, com a dica de instalação
+whatsapp-bridge verificar nota.ogg   # transcreve e mede: "0:42 de áudio em 0:31 (0,7× a duração)"
 ```
 
 Abaixo de 1× a fila anda; acima, acumula. A transcrição roda um áudio por vez,
@@ -276,10 +315,10 @@ computador não sente.
 ### Ou uma API (opcional)
 
 ```sh
-WHATSAPP_READER_TRANSCRICAO=api
-WHATSAPP_READER_API_URL=https://api.groq.com/openai/v1
-WHATSAPP_READER_API_MODELO=whisper-large-v3-turbo
-WHATSAPP_READER_API_CHAVE=...
+WHATSAPP_BRIDGE_TRANSCRICAO=api
+WHATSAPP_BRIDGE_API_URL=https://api.groq.com/openai/v1
+WHATSAPP_BRIDGE_API_MODELO=whisper-large-v3-turbo
+WHATSAPP_BRIDGE_API_CHAVE=...
 ```
 
 Serve qualquer serviço compatível com o `/audio/transcriptions` da OpenAI — a
@@ -292,15 +331,15 @@ dela, é de quem configura; por isso a ponte nunca pega a chave de
 
 | variável | padrão | |
 |---|---|---|
-| `WHATSAPP_READER_TRANSCRICAO` | `local` | `local`, `api` ou `desligada` |
-| `WHATSAPP_READER_IDIOMA` | `pt` | vazio deixa o motor detectar |
-| `WHATSAPP_READER_WHISPER` | `whisper-cli` | o executável |
-| `WHATSAPP_READER_WHISPER_MODELO` | o primeiro em `modelos/` | o arquivo `.bin` |
-| `WHATSAPP_READER_WHISPER_THREADS` | metade dos núcleos | |
-| `WHATSAPP_READER_FFMPEG` | `ffmpeg` | o executável |
-| `WHATSAPP_READER_API_URL`, `_API_MODELO`, `_API_CHAVE` | | só no modo `api` |
-| `WHATSAPP_READER_MIDIA_DIAS` | `7` | até quantos dias para trás um áudio entra na fila |
-| `WHATSAPP_READER_MIDIA_GUARDAR_DIAS` | `0` | apaga o arquivo depois de N dias; `0` guarda para sempre |
+| `WHATSAPP_BRIDGE_TRANSCRICAO` | `local` | `local`, `api` ou `desligada` |
+| `WHATSAPP_BRIDGE_IDIOMA` | `pt` | vazio deixa o motor detectar |
+| `WHATSAPP_BRIDGE_WHISPER` | `whisper-cli` | o executável |
+| `WHATSAPP_BRIDGE_WHISPER_MODELO` | o primeiro em `modelos/` | o arquivo `.bin` |
+| `WHATSAPP_BRIDGE_WHISPER_THREADS` | metade dos núcleos | |
+| `WHATSAPP_BRIDGE_FFMPEG` | `ffmpeg` | o executável |
+| `WHATSAPP_BRIDGE_API_URL`, `_API_MODELO`, `_API_CHAVE` | | só no modo `api` |
+| `WHATSAPP_BRIDGE_MIDIA_DIAS` | `7` | até quantos dias para trás um áudio entra na fila |
+| `WHATSAPP_BRIDGE_MIDIA_GUARDAR_DIAS` | `0` | apaga o arquivo depois de N dias; `0` guarda para sempre |
 
 As variáveis valem na janela do `serve`. O `mcp` roda com o ambiente do agente,
 que é outro — por isso o motor, e o que falta nele, vão para o banco, e é de lá
@@ -340,11 +379,11 @@ Google Cloud). Uma correção nova vale também para o que já foi transcrito, e
 tudo é relido a cada áudio, sem reiniciar.
 
 ```sh
-whatsapp-reader vocabulario                            # pacotes, dica e correções
-whatsapp-reader vocabulario --conversa "João"          # a dica de uma conversa
-whatsapp-reader vocabulario instalar corretor.txt      # como um plugin traz o seu pacote
-whatsapp-reader vocabulario remover base               # desliga o embutido
-whatsapp-reader verificar --sem-vocabulario nota.ogg   # a mesma nota sem dica, para comparar
+whatsapp-bridge vocabulario                            # pacotes, dica e correções
+whatsapp-bridge vocabulario --conversa "João"          # a dica de uma conversa
+whatsapp-bridge vocabulario instalar corretor.txt      # como um plugin traz o seu pacote
+whatsapp-bridge vocabulario remover base               # desliga o embutido
+whatsapp-bridge verificar --sem-vocabulario nota.ogg   # a mesma nota sem dica, para comparar
 ```
 
 Pacote de ofício não mora neste repositório: a ponte é genérica, e o vocabulário
@@ -363,13 +402,13 @@ não para a fila: aquele áudio fica marcado como falho e os outros seguem.
 ### Retenção
 
 Os arquivos ficam em `midia/`, com o nome do hash do conteúdo: áudio encaminhado
-é baixado e transcrito uma vez só. Com `WHATSAPP_READER_MIDIA_GUARDAR_DIAS`, o
+é baixado e transcrito uma vez só. Com `WHATSAPP_BRIDGE_MIDIA_GUARDAR_DIAS`, o
 arquivo sai do disco depois de N dias, e a transcrição e a chave ficam. Um
 arquivo só sai quando nenhuma mensagem que aponta para ele ainda precisa dele.
 
 ## Os dados
 
-Ficam em `~/.kapstan/whatsapp-reader` (ou onde `WHATSAPP_READER_DIR` apontar):
+Ficam em `~/.kapstan/whatsapp-bridge` (ou onde `WHATSAPP_BRIDGE_DIR` apontar):
 
 ```
 mensagens.db      conversas, mensagens, mídias e transcrições, em WAL
@@ -450,7 +489,7 @@ envelheceu. O conserto:
 ```sh
 go get -u go.mau.fi/whatsmeow@latest
 go mod tidy
-CGO_ENABLED=0 go build -o whatsapp-reader .
+CGO_ENABLED=0 go build -o whatsapp-bridge .
 ```
 
 Se a compilação quebrar depois disso, é porque a API mudou — já aconteceu com

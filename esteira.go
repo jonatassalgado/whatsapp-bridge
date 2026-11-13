@@ -16,8 +16,8 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 
-	"github.com/kapstanhq/whatsapp-reader/midia"
-	"github.com/kapstanhq/whatsapp-reader/transcricao"
+	"github.com/jonatassalgado/whatsapp-bridge/midia"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao"
 )
 
 /* A ESTEIRA: quem baixa o que o handler só registrou.
@@ -51,7 +51,7 @@ type configEsteira struct {
 	baseEspera     time.Duration // primeira espera depois de um erro passageiro
 	pedidosPorHora int           // teto de pedidos de link novo ao celular
 	intervalo      time.Duration // o ticker que acha backoff vencido
-	dias           int           // janela de WHATSAPP_READER_MIDIA_DIAS
+	dias           int           // janela de WHATSAPP_BRIDGE_MIDIA_DIAS
 
 	motor             transcricao.Motor // nil: transcrição desligada
 	idioma            string
@@ -59,7 +59,7 @@ type configEsteira struct {
 	esperaTranscricao time.Duration // primeira espera depois de um erro passageiro
 	reverificar       time.Duration // quanto tempo vale a conferência do motor
 
-	guardarDias int // WHATSAPP_READER_MIDIA_GUARDAR_DIAS; zero guarda os arquivos para sempre
+	guardarDias int // WHATSAPP_BRIDGE_MIDIA_GUARDAR_DIAS; zero guarda os arquivos para sempre
 }
 
 func configEsteiraPadrao(dias int) configEsteira {
@@ -150,7 +150,7 @@ func (e *Esteira) Fechar() {
 
 /* O que uma queda deixa para trás: linha marcada "baixando" sem ninguém
    baixando, arquivo .parcial, pedido ao celular que nunca teve resposta. E, se
-   o corretor aumentou WHATSAPP_READER_MIDIA_DIAS, áudio guardado como antigo
+   o corretor aumentou WHATSAPP_BRIDGE_MIDIA_DIAS, áudio guardado como antigo
    que agora cabe na janela. */
 
 func (e *Esteira) recuperar(ctx context.Context) error {
@@ -464,7 +464,7 @@ func atraso(base time.Duration, tentativa int) time.Duration {
 }
 
 // midia/ab/abcdef….ogg, relativo ao diretório da ponte: o diretório pode mudar
-// de lugar (WHATSAPP_READER_DIR) sem o banco apontar para o vazio.
+// de lugar (WHATSAPP_BRIDGE_DIR) sem o banco apontar para o vazio.
 func caminhoDaMidia(sha string, a midia.Anexo) string {
 	if len(sha) < 2 {
 		return ""

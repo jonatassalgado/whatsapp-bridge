@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -21,7 +22,30 @@ import (
 /* O daemon. Fica vivo, mantém a conexão e grava. Fechou, o histórico congela
    no último sync — e o que passou enquanto ele estava fora NÃO volta. */
 
-func Servir(dir string) error {
+type opcoesServir struct {
+	canais bool   // --canais: liga o modo canal (canais.go)
+	numero string // --numero <telefone>: pareia por código, sem QR
+}
+
+func lerOpcoesServir(args []string) (opcoesServir, error) {
+	var o opcoesServir
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--canais":
+			o.canais = true
+		case a == "--numero" && i+1 < len(args):
+			o.numero = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--numero="):
+			o.numero = strings.TrimPrefix(a, "--numero=")
+		default:
+			return o, fmt.Errorf("opção desconhecida para serve: %q (use --canais e --numero <telefone>)", a)
+		}
+	}
+	return o, nil
+}
+
+func Servir(dir string, o opcoesServir) error {
 	ctx := context.Background()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -150,7 +174,7 @@ func Servir(dir string) error {
 			anotarConexao(ctx, banco, false,
 				"outro dispositivo assumiu esta sessão — o WhatsApp Web abriu no navegador, "+
 					"ou há um segundo `serve` no ar. Esta ponte NÃO volta sozinha: feche o outro "+
-					"e rode `whatsapp-reader serve` de novo")
+					"e rode `whatsapp-bridge serve` de novo")
 			fmt.Println("!! sessão assumida por outro dispositivo — esta ponte parou")
 			fmt.Println("   feche o WhatsApp Web (ou o outro `serve`) e rode este de novo")
 
@@ -183,13 +207,13 @@ func Servir(dir string) error {
 		case *events.LoggedOut:
 			anotarConexao(ctx, banco, false,
 				"a sessão foi encerrada no celular, ou o pareamento venceu. "+
-					"Rode `whatsapp-reader serve` e escaneie o QR de novo")
+					"Rode `whatsapp-bridge serve` e escaneie o QR de novo")
 			fmt.Println("!! sessão encerrada no celular — rode `serve` de novo para parear")
 		}
 	})
 
 	if cli.Store.ID == nil {
-		if err := parear(ctx, cli, dir); err != nil {
+		if err := parear(ctx, cli, dir, o.numero); err != nil {
 			return err
 		}
 	} else if err := cli.Connect(); err != nil {
@@ -205,7 +229,7 @@ func Servir(dir string) error {
 		fmt.Printf("· %d conversas ganharam nome da sua agenda\n", n)
 	}
 
-	elo, err := AbrirElo(dir, cli, banco)
+	elo, err := AbrirElo(dir, cli, banco, o.canais)
 	if err != nil {
 		return fmt.Errorf("elo: %w", err)
 	}
@@ -238,15 +262,33 @@ func Servir(dir string) error {
 	return nil
 }
 
-func parear(ctx context.Context, cli *whatsmeow.Client, dir string) error {
+func parear(ctx context.Context, cli *whatsmeow.Client, dir, numero string) error {
 	canal, _ := cli.GetQRChannel(ctx)
 	if err := cli.Connect(); err != nil {
 		return fmt.Errorf("conectar: %w", err)
 	}
 	png := filepath.Join(dir, "qr.png")
+	pedido := false
 	for evt := range canal {
 		switch evt.Event {
 		case "code":
+			// Com número, o pareamento é por CÓDIGO: oito letras digitadas no
+			// celular, em Aparelhos conectados › Conectar com número de telefone.
+			// Serve para servidor sem tela, e para número que só vive num app.
+			// O código vale enquanto o QR valeria (cerca de 160 s no total).
+			if numero != "" {
+				if pedido {
+					continue
+				}
+				pedido = true
+				codigo, err := cli.PairPhone(ctx, numero, true, whatsmeow.PairClientChrome, "Chrome (Linux)")
+				if err != nil {
+					return fmt.Errorf("pedir o código de pareamento: %w", err)
+				}
+				fmt.Printf("\n   código de pareamento: %s\n", codigo)
+				fmt.Println("   celular · Aparelhos conectados › Conectar um aparelho › Conectar com número de telefone")
+				continue
+			}
 			// O QR vai para os dois lugares porque nenhum dos dois é confiável
 			// sozinho: o terminal do Windows nem sempre desenha meio-bloco, e o
 			// PNG não serve para quem roda sem interface gráfica.
@@ -260,7 +302,7 @@ func parear(ctx context.Context, cli *whatsmeow.Client, dir string) error {
 			fmt.Println("· pareado")
 			return nil
 		case "timeout":
-			return fmt.Errorf("o QR expirou sem ser lido")
+			return fmt.Errorf("o pareamento expirou sem ser feito: rode `serve` de novo")
 		}
 	}
 	return nil

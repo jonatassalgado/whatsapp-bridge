@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/kapstanhq/whatsapp-reader/transcricao"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao"
 )
 
 // Config do conversor. O zero vale: ffmpeg do PATH, prioridade normal.

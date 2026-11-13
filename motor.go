@@ -8,10 +8,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/kapstanhq/whatsapp-reader/transcricao"
-	"github.com/kapstanhq/whatsapp-reader/transcricao/ffmpeg"
-	"github.com/kapstanhq/whatsapp-reader/transcricao/openai"
-	"github.com/kapstanhq/whatsapp-reader/transcricao/whispercpp"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao/ffmpeg"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao/openai"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao/whispercpp"
 )
 
 /* O MOTOR DE TRANSCRIÇÃO, e o único lugar que lê o ambiente para montá-lo.
@@ -49,7 +49,7 @@ type motorMontado struct {
 }
 
 func montarMotor(dir string, getenv func(string) string) motorMontado {
-	env := func(nome string) string { return strings.TrimSpace(getenv("WHATSAPP_READER_" + nome)) }
+	env := func(nome string) string { return strings.TrimSpace(getenv("WHATSAPP_BRIDGE_" + nome)) }
 	m := motorMontado{modo: strings.ToLower(env("TRANSCRICAO")), idioma: env("IDIOMA")}
 	if m.idioma == "" {
 		m.idioma = "pt"
@@ -89,10 +89,10 @@ func montarMotor(dir string, getenv func(string) string) motorMontado {
 		m.descricao = strings.Join(append(partes, "os áudios SAEM desta máquina"), " · ")
 
 	case modoDesligada:
-		m.descricao = "DESLIGADA por WHATSAPP_READER_TRANSCRICAO=desligada"
+		m.descricao = "DESLIGADA por WHATSAPP_BRIDGE_TRANSCRICAO=desligada"
 
 	default:
-		m.problema = fmt.Sprintf("WHATSAPP_READER_TRANSCRICAO=%s não existe; use local, api ou desligada", m.modo)
+		m.problema = fmt.Sprintf("WHATSAPP_BRIDGE_TRANSCRICAO=%s não existe; use local, api ou desligada", m.modo)
 		m.modo = modoDesligada
 		m.descricao = "DESLIGADA: " + m.problema
 	}

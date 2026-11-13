@@ -1,4 +1,4 @@
-module github.com/kapstanhq/whatsapp-reader
+module github.com/jonatassalgado/whatsapp-bridge
 
 go 1.27.0
 

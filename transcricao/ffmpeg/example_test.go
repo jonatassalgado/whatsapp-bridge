@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/kapstanhq/whatsapp-reader/transcricao"
-	"github.com/kapstanhq/whatsapp-reader/transcricao/ffmpeg"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao/ffmpeg"
 )
 
 // Compila, mas não roda: precisa do ffmpeg instalado.

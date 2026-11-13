@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kapstanhq/whatsapp-reader/transcricao"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao"
 )
 
 // Config do motor. Modelo é obrigatório; Conversor, para qualquer áudio que

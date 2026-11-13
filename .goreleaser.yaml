@@ -6,11 +6,11 @@
 
 version: 2
 
-project_name: whatsapp-reader
+project_name: whatsapp-bridge
 
 builds:
   - main: .
-    binary: whatsapp-reader
+    binary: whatsapp-bridge
     env:
       - CGO_ENABLED=0
     goos: [windows, darwin, linux]

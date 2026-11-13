@@ -31,6 +31,6 @@ entre versões; fixe a versão do módulo.
 In English: package midia extracts WhatsApp media attachments from whatsmeow
 messages into a serializable form, downloads them atomically to disk, and
 handles the media-retry flow for expired links. Identifiers and error messages
-are in Portuguese, like the rest of whatsapp-reader.
+are in Portuguese, like the rest of whatsapp-bridge.
 */
 package midia

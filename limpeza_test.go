@@ -132,7 +132,7 @@ func (c *cenaLimpeza) cfg() *configEsteira { return &c.e.cfg }
 func TestDiasDeGuarda(t *testing.T) {
 	for valor, esperado := range map[string]int{"": 0, "90": 90, " 30 ": 30, "0": 0, "-5": 0, "sempre": 0} {
 		if n := diasDeGuarda(func(string) string { return valor }); n != esperado {
-			t.Errorf("WHATSAPP_READER_MIDIA_GUARDAR_DIAS=%q deu %d, esperava %d", valor, n, esperado)
+			t.Errorf("WHATSAPP_BRIDGE_MIDIA_GUARDAR_DIAS=%q deu %d, esperava %d", valor, n, esperado)
 		}
 	}
 }

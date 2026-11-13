@@ -15,7 +15,7 @@ import (
 /* A RETENÇÃO: quanto tempo o arquivo de áudio fica no disco depois de baixado.
 
    O padrão é guardar para sempre. Um áudio apagado não volta, e o link do
-   WhatsApp vence em dias. Quem liga WHATSAPP_READER_MIDIA_GUARDAR_DIAS troca
+   WhatsApp vence em dias. Quem liga WHATSAPP_BRIDGE_MIDIA_GUARDAR_DIAS troca
    essa volta por disco: o arquivo sai, a transcrição e a chave ficam.
 
    O arquivo é endereçado por conteúdo, e um áudio encaminhado é o mesmo arquivo
@@ -27,7 +27,7 @@ import (
    chega no meio da limpeza não pode ficar apontando para um arquivo apagado. */
 
 func diasDeGuarda(getenv func(string) string) int {
-	if n, err := strconv.Atoi(strings.TrimSpace(getenv("WHATSAPP_READER_MIDIA_GUARDAR_DIAS"))); err == nil && n > 0 {
+	if n, err := strconv.Atoi(strings.TrimSpace(getenv("WHATSAPP_BRIDGE_MIDIA_GUARDAR_DIAS"))); err == nil && n > 0 {
 		return n
 	}
 	return 0

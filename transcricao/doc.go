@@ -34,6 +34,6 @@ Audio, Pedido, Resultado) and an error classification (Classificar) that tells
 a job queue whether to retry later, give up on one file, stop for
 configuration, or treat the error as a cancellation. Engines live in
 subpackages. Identifiers and messages are in Portuguese, like the rest of
-whatsapp-reader.
+whatsapp-bridge.
 */
 package transcricao

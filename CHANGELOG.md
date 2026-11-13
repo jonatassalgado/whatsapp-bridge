@@ -4,6 +4,29 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/), e
 as versões, o [SemVer](https://semver.org/lang/pt-BR/). Até a v1, uma versão
 menor pode mudar a API dos pacotes.
 
+## [0.3.0] — 2026-11-13
+
+### Novo
+
+- **Modo canal**, desligado por padrão (`serve --canais`): `canal listar`,
+  `canal criar` e `canal postar` publicam sozinhos, sem prévia, só em canais que a
+  própria conta administra. Tetos contados do banco (60 s entre postagens, 4 por
+  canal por hora, 12 por hora, 40 em 24 h, sem repetir texto em 24 h), `--chave`
+  idempotente, imagem JPEG/PNG com legenda, e a tabela `postagens` com o que saiu
+  e o que foi recusado.
+- **Pareamento por código**: `serve --numero <telefone>` mostra oito letras para
+  digitar no celular, em vez do QR.
+
+### Mudou
+
+- O projeto passa a se chamar **whatsapp-bridge** (`github.com/jonatassalgado/whatsapp-bridge`),
+  uma ponte geral para agentes. O binário e o módulo trocam de nome; as variáveis
+  passam a `WHATSAPP_BRIDGE_*`, e as `WHATSAPP_READER_*` ainda valem quando a nova
+  não foi definida. A pasta padrão passa a `~/.whatsapp-bridge`, mas quem já tem
+  `~/.kapstan/whatsapp-reader` continua nela, sem parear de novo.
+- O modo conversa não muda: uma pessoa por vez, com prévia, e canal continua
+  recusado nele.
+
 ## [0.2.0] — 2026-09-16
 
 ### Novo

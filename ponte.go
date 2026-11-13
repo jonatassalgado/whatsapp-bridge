@@ -61,7 +61,7 @@ type Elo struct {
 	previas map[string]previa
 }
 
-func AbrirElo(dir string, cli *whatsmeow.Client, b *Banco) (*Elo, error) {
+func AbrirElo(dir string, cli *whatsmeow.Client, b *Banco, comCanais bool) (*Elo, error) {
 	// Porta 0: o SO escolhe. Porta fixa vira superfície conhecida de quem
 	// chegar depois, e não ganha nada em troca.
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
@@ -79,6 +79,11 @@ func AbrirElo(dir string, cli *whatsmeow.Client, b *Banco) (*Elo, error) {
 	mux.HandleFunc("/preparar", e.rota(e.preparar))
 	mux.HandleFunc("/enviar", e.rota(e.enviar))
 	mux.HandleFunc("/estado", e.rota(e.estado))
+	// O modo canal só ganha rotas quando o `serve` foi chamado com --canais:
+	// sem a rota, nenhum segredo vazado consegue postar.
+	if comCanais {
+		(&Canais{cli: cli, banco: b}).rotas(mux, e.rota)
+	}
 	e.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 
 	// O 0600 não faz o trabalho no Windows (a ACL vem do diretório). Quem
@@ -360,7 +365,7 @@ func AbrirEloCliente(dir string) (*EloCliente, error) {
 	if err != nil {
 		// As quatro tools de leitura seguem funcionando sem daemon: elas só
 		// precisam do banco. É o ENVIO que fica indisponível.
-		return nil, fmt.Errorf("o daemon não está no ar — abra uma janela e rode `whatsapp-reader serve`")
+		return nil, fmt.Errorf("o daemon não está no ar — abra uma janela e rode `whatsapp-bridge serve`")
 	}
 	var e struct {
 		Porta   int    `json:"porta"`

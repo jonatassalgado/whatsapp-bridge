@@ -88,6 +88,25 @@ CREATE INDEX IF NOT EXISTS idx_transcricoes_fila ON transcricoes(proxima_em) WHE
 ALTER TABLE transcricoes ADD COLUMN bruto TEXT;
 ALTER TABLE transcricoes ADD COLUMN dica TEXT;
 `},
+	// O modo canal: o que o daemon postou SOZINHO num canal da própria conta.
+	// Fica fora de `envios` porque lá cada linha é uma prévia que uma pessoa
+	// viu; aqui não houve prévia, e misturar as duas apagaria essa diferença.
+	{3, "postagens em canal", `
+CREATE TABLE IF NOT EXISTS postagens (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  canal       TEXT NOT NULL,
+  chave       TEXT,
+  texto       TEXT NOT NULL,
+  imagem      TEXT,
+  estado      TEXT NOT NULL,
+  motivo      TEXT,
+  em          INTEGER NOT NULL,
+  msg_id      TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_postagens_em ON postagens(em DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_postagens_chave ON postagens(canal, chave)
+  WHERE chave IS NOT NULL AND estado = 'postado';
+`},
 }
 
 // Devolve a versão em que o banco ficou.

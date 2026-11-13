@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/kapstanhq/whatsapp-reader/transcricao"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao"
 )
 
 // Uma fila decide o destino de cada áudio só pela classe do erro, sem saber

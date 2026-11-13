@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kapstanhq/whatsapp-reader/transcricao"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao"
 )
 
 // TamanhoMaxPadrao é o limite de upload da API da OpenAI.

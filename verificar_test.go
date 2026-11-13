@@ -30,7 +30,7 @@ func TestPecasDoMotorLocalSemNadaInstalado(t *testing.T) {
 		if !strings.Contains(pecas[0].dica, quer[0]) || !strings.Contains(pecas[1].dica, quer[1]) {
 			t.Errorf("%s: dicas = %q / %q", goos, pecas[0].dica, pecas[1].dica)
 		}
-		if !strings.Contains(pecas[0].dica, "WHATSAPP_READER_WHISPER") {
+		if !strings.Contains(pecas[0].dica, "WHATSAPP_BRIDGE_WHISPER") {
 			t.Errorf("%s: a dica devia dizer como apontar outro executável: %q", goos, pecas[0].dica)
 		}
 	}
@@ -66,14 +66,14 @@ func TestPecasDoMotorAPI(t *testing.T) {
 		faltam []string
 	}{
 		{"completo", map[string]string{
-			"WHATSAPP_READER_API_URL": "https://api.groq.com/openai/v1", "WHATSAPP_READER_API_MODELO": "whisper-large-v3-turbo",
-			"WHATSAPP_READER_API_CHAVE": "gsk_x"}, nil},
+			"WHATSAPP_BRIDGE_API_URL": "https://api.groq.com/openai/v1", "WHATSAPP_BRIDGE_API_MODELO": "whisper-large-v3-turbo",
+			"WHATSAPP_BRIDGE_API_CHAVE": "gsk_x"}, nil},
 		{"vazio", nil, []string{"endereço", "modelo", "chave"}},
 		{"servidor local sem chave", map[string]string{
-			"WHATSAPP_READER_API_URL": "http://localhost:8000/v1", "WHATSAPP_READER_API_MODELO": "Systran/faster-whisper-small"}, nil},
+			"WHATSAPP_BRIDGE_API_URL": "http://localhost:8000/v1", "WHATSAPP_BRIDGE_API_MODELO": "Systran/faster-whisper-small"}, nil},
 	}
 	for _, c := range casos {
-		env := map[string]string{"WHATSAPP_READER_TRANSCRICAO": "api"}
+		env := map[string]string{"WHATSAPP_BRIDGE_TRANSCRICAO": "api"}
 		for k, v := range c.env {
 			env[k] = v
 		}

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kapstanhq/whatsapp-reader/transcricao"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao"
 )
 
 /* O ffmpeg destes testes é o próprio binário de teste: com FFMPEG_FALSO no

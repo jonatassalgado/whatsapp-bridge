@@ -12,7 +12,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 
-	"github.com/kapstanhq/whatsapp-reader/midia"
+	"github.com/jonatassalgado/whatsapp-bridge/midia"
 )
 
 /* O ANEXO GUARDADO, antes de qualquer download.
@@ -54,7 +54,7 @@ const (
 const diasDeMidiaPadrao = 7
 
 func diasDeMidia(getenv func(string) string) int {
-	if n, err := strconv.Atoi(strings.TrimSpace(getenv("WHATSAPP_READER_MIDIA_DIAS"))); err == nil && n > 0 {
+	if n, err := strconv.Atoi(strings.TrimSpace(getenv("WHATSAPP_BRIDGE_MIDIA_DIAS"))); err == nil && n > 0 {
 		return n
 	}
 	return diasDeMidiaPadrao

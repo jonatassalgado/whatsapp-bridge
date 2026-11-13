@@ -90,7 +90,7 @@ func NaoContatar(dir string, args []string) error {
 		b, err := os.ReadFile(caminho)
 		if err != nil {
 			fmt.Println("ninguém na lista de não contatar.")
-			fmt.Println("para pôr:  whatsapp-reader nao-contatar 5551999998888 \"pediu em 12/08\"")
+			fmt.Println("para pôr:  whatsapp-bridge nao-contatar 5551999998888 \"pediu em 12/08\"")
 			return nil
 		}
 		fmt.Print(string(b))
@@ -100,7 +100,7 @@ func NaoContatar(dir string, args []string) error {
 	tirar := args[0] == "--tirar"
 	if tirar {
 		if len(args) < 2 {
-			return fmt.Errorf("falta o número: whatsapp-reader nao-contatar --tirar 5551999998888")
+			return fmt.Errorf("falta o número: whatsapp-bridge nao-contatar --tirar 5551999998888")
 		}
 		args = args[1:]
 	}
@@ -120,7 +120,7 @@ func NaoContatar(dir string, args []string) error {
 			"# Quem pediu para não ser contatado. Uma linha por pessoa:",
 			"#   <número> · <motivo e data>",
 			"# A ponte RECUSA qualquer envio para quem está aqui, e a recusa diz o motivo.",
-			"# Tirar alguém:  whatsapp-reader nao-contatar --tirar <número>",
+			"# Tirar alguém:  whatsapp-bridge nao-contatar --tirar <número>",
 		}
 	}
 

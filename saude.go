@@ -110,11 +110,11 @@ func (s Saude) Descrever() string {
 		}
 	case s.Batida.IsZero():
 		cabeca = "A PONTE NUNCA SUBIU nesta máquina, ou subiu numa versão antiga " +
-			"que ainda não anotava a batida.\nAbra uma janela e rode `whatsapp-reader serve`."
+			"que ainda não anotava a batida.\nAbra uma janela e rode `whatsapp-bridge serve`."
 	default:
 		cabeca = fmt.Sprintf("A PONTE ESTÁ FORA DO AR há %s (a última batida do daemon "+
 			"foi em %s).\nNada que chegou depois disso foi gravado, e o WhatsApp NÃO reenvia "+
-			"o que passou.\nAbra uma janela e rode `whatsapp-reader serve`.",
+			"o que passou.\nAbra uma janela e rode `whatsapp-bridge serve`.",
 			humano(time.Since(s.Batida)), s.Batida.Format("02/01 15:04"))
 		if s.Motivo != "" {
 			cabeca += "\nA última coisa que ela disse: " + s.Motivo
@@ -149,7 +149,7 @@ func (s Saude) linhaTranscricao() string {
 	switch {
 	case s.TranscricaoProblema != "":
 		return "transcrição: PARADA — " + s.TranscricaoProblema +
-			". Rode `whatsapp-reader verificar` na máquina da ponte"
+			". Rode `whatsapp-bridge verificar` na máquina da ponte"
 	case s.Transcricao != "":
 		return "transcrição: " + s.Transcricao
 	}
@@ -207,7 +207,7 @@ func (b *Banco) OutroDaemon(ctx context.Context) error {
 	}
 	return fmt.Errorf("já há uma ponte de pé nesta máquina: o processo %s bateu há %s.\n"+
 		"Dois `serve` sobre a mesma sessão corrompem o ratchet do Signal, e as mensagens "+
-		"passam a chegar sem decifrar.\nUse a janela que já está aberta — `whatsapp-reader "+
+		"passam a chegar sem decifrar.\nUse a janela que já está aberta — `whatsapp-bridge "+
 		// Sem ponto no fim: o staticcheck (ST1005) recusa, e a mensagem sai
 		// depois de um "erro: " que o main escreve.
 		"estado` diz o que ela está fazendo.\nSe aquele processo acabou de morrer, espere "+

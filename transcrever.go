@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/kapstanhq/whatsapp-reader/transcricao"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao"
 )
 
 /* O SEGUNDO ESTÁGIO DA ESTEIRA: quem transcreve o que já está no disco.
@@ -200,7 +200,7 @@ func (e *Esteira) motorPronto(ctx context.Context) bool {
 // `estado_da_ponte` por que os áudios não andam não está olhando esta janela.
 func (e *Esteira) anotarProblema(problema string) {
 	if problema != "" && problema != e.problema {
-		fmt.Fprintf(os.Stderr, "!! transcrição parada: %s\n   rode `whatsapp-reader verificar` para ver o que falta\n", problema)
+		fmt.Fprintf(os.Stderr, "!! transcrição parada: %s\n   rode `whatsapp-bridge verificar` para ver o que falta\n", problema)
 	}
 	e.problema, e.conferidoEm = problema, e.agora()
 	ctx, cancela := context.WithTimeout(context.Background(), 5*time.Second)

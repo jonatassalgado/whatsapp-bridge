@@ -15,11 +15,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kapstanhq/whatsapp-reader/transcricao"
-	"github.com/kapstanhq/whatsapp-reader/transcricao/ffmpeg"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao/ffmpeg"
 )
 
-/* `whatsapp-reader verificar [arquivo]`: o que falta para transcrever, sem
+/* `whatsapp-bridge verificar [arquivo]`: o que falta para transcrever, sem
    precisar do daemon no ar nem de alguém mandar um áudio.
 
    Existe porque a transcrição depende de coisas instaladas à parte, e a falta
@@ -69,7 +69,7 @@ func Verificar(dir string, args []string) error {
 	case faltam > 1:
 		return fmt.Errorf("faltam %d peças para transcrever", faltam)
 	case len(args) == 0:
-		fmt.Println("\ntudo pronto. Para medir a velocidade: whatsapp-reader verificar <nota.ogg>")
+		fmt.Println("\ntudo pronto. Para medir a velocidade: whatsapp-bridge verificar <nota.ogg>")
 		return nil
 	}
 	return transcreverParaVer(dir, mt, args[0], semVocabulario)
@@ -110,15 +110,15 @@ func pecasDoMotor(mt motorMontado, procurar func(string) (string, error), goos s
 				modelo.dica += "\n(ou " + modelosConhecidos[1] + ", mais leve, na mesma pasta, se a máquina for lenta)"
 			}
 			if !slices.Contains(modelosConhecidos, base) && !strings.HasPrefix(base, "ggml-") {
-				modelo.dica = "o arquivo apontado por WHATSAPP_READER_WHISPER_MODELO não existe"
+				modelo.dica = "o arquivo apontado por WHATSAPP_BRIDGE_WHISPER_MODELO não existe"
 			}
 		}
 		return []peca{
-			executavel("whisper-cli", mt.whisper, "WHATSAPP_READER_WHISPER", instalar(
+			executavel("whisper-cli", mt.whisper, "WHATSAPP_BRIDGE_WHISPER", instalar(
 				"instale: scoop install whisper-cpp",
 				"instale: brew install whisper-cpp",
 				"compile de https://github.com/ggml-org/whisper.cpp ou use o pacote da sua distribuição")),
-			executavel("ffmpeg", mt.ffmpeg, "WHATSAPP_READER_FFMPEG", instalar(
+			executavel("ffmpeg", mt.ffmpeg, "WHATSAPP_BRIDGE_FFMPEG", instalar(
 				"instale: scoop install ffmpeg",
 				"instale: brew install ffmpeg",
 				"instale: sudo apt install ffmpeg (ou o gerenciador da sua distribuição)")),
@@ -128,20 +128,20 @@ func pecasDoMotor(mt motorMontado, procurar func(string) (string, error), goos s
 	case modoAPI:
 		endereco := peca{nome: "endereço", onde: mt.url, ok: true}
 		if u, err := url.Parse(mt.url); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			endereco.ok, endereco.onde = false, "WHATSAPP_READER_API_URL vazia ou sem http(s)://"
-			endereco.dica = "defina WHATSAPP_READER_API_URL: https://api.groq.com/openai/v1,\nhttps://api.openai.com/v1 ou o endereço do seu servidor"
+			endereco.ok, endereco.onde = false, "WHATSAPP_BRIDGE_API_URL vazia ou sem http(s)://"
+			endereco.dica = "defina WHATSAPP_BRIDGE_API_URL: https://api.groq.com/openai/v1,\nhttps://api.openai.com/v1 ou o endereço do seu servidor"
 		}
 		modelo := peca{nome: "modelo", onde: mt.modeloAPI, ok: mt.modeloAPI != ""}
 		if !modelo.ok {
-			modelo.onde = "WHATSAPP_READER_API_MODELO vazia"
-			modelo.dica = "defina WHATSAPP_READER_API_MODELO: whisper-large-v3-turbo na Groq,\nwhisper-1 ou gpt-4o-mini-transcribe na OpenAI"
+			modelo.onde = "WHATSAPP_BRIDGE_API_MODELO vazia"
+			modelo.dica = "defina WHATSAPP_BRIDGE_API_MODELO: whisper-large-v3-turbo na Groq,\nwhisper-1 ou gpt-4o-mini-transcribe na OpenAI"
 		}
 		chave := peca{nome: "chave", onde: "definida (não é mostrada)", ok: mt.temChave}
 		if !mt.temChave {
 			if servidorLocal(mt.url) {
 				chave.ok, chave.onde = true, "sem chave: servidor nesta máquina"
 			} else {
-				chave.onde, chave.dica = "WHATSAPP_READER_API_CHAVE vazia", "defina WHATSAPP_READER_API_CHAVE com a chave do serviço"
+				chave.onde, chave.dica = "WHATSAPP_BRIDGE_API_CHAVE vazia", "defina WHATSAPP_BRIDGE_API_CHAVE com a chave do serviço"
 			}
 		}
 		return []peca{endereco, modelo, chave}
@@ -193,7 +193,7 @@ func transcreverParaVer(dir string, mt motorMontado, arquivo string, semVocabula
 // A duração sai do WAV que o ffmpeg gera: um arquivo solto não traz a que o
 // WhatsApp declara, e sem ela não dá para dizer se a máquina acompanha o modelo.
 func duracaoDoAudio(ctx context.Context, executavel, caminho string) time.Duration {
-	tmp, err := os.MkdirTemp("", "whatsapp-reader-verificar-")
+	tmp, err := os.MkdirTemp("", "whatsapp-bridge-verificar-")
 	if err != nil {
 		return 0
 	}

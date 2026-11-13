@@ -11,7 +11,7 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/kapstanhq/whatsapp-reader/midia"
+	"github.com/jonatassalgado/whatsapp-bridge/midia"
 )
 
 const joaoJID = "5551999998888@s.whatsapp.net"
@@ -72,7 +72,7 @@ func TestDiasDeMidia(t *testing.T) {
 	casos := map[string]int{"": 7, "30": 30, " 3 ": 3, "0": 7, "-2": 7, "sete": 7}
 	for valor, esperado := range casos {
 		if n := diasDeMidia(func(string) string { return valor }); n != esperado {
-			t.Errorf("WHATSAPP_READER_MIDIA_DIAS=%q deu %d, esperava %d", valor, n, esperado)
+			t.Errorf("WHATSAPP_BRIDGE_MIDIA_DIAS=%q deu %d, esperava %d", valor, n, esperado)
 		}
 	}
 }

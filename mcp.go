@@ -91,7 +91,7 @@ func despachar(ctx context.Context, b *Banco, dir string, r reqRPC) (any, *errRP
 		return map[string]any{
 			"protocolVersion": versao,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo":      map[string]any{"name": "whatsapp-reader", "version": versaoAtual()},
+			"serverInfo":      map[string]any{"name": "whatsapp-bridge", "version": versaoAtual()},
 		}, nil
 
 	case "ping":

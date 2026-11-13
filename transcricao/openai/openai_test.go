@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kapstanhq/whatsapp-reader/transcricao"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao"
 )
 
 const chaveDeTeste = "gsk_segredo_de_teste"

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/kapstanhq/whatsapp-reader/transcricao/vocabulario"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao/vocabulario"
 )
 
 /* O VOCABULÁRIO da transcrição: de onde vêm os nomes da dica, e em que ordem
@@ -187,7 +187,7 @@ func (e *Esteira) recorrigirSeMudou(ctx context.Context) {
 
 // -- o subcomando ------------------------------------------------------------
 
-/* `whatsapp-reader vocabulario`: o que vai na dica, de onde veio cada pedaço e
+/* `whatsapp-bridge vocabulario`: o que vai na dica, de onde veio cada pedaço e
    o que ficou de fora. Existe porque o vocabulário é invisível por natureza —
    um termo cortado pelo orçamento, ou um pacote com linha quebrada, só
    apareceria como uma transcrição que continuou errando.
@@ -210,7 +210,7 @@ func comandoVocabulario(ctx context.Context, w io.Writer, dir string, args []str
 	case len(args) == 2 && args[0] == "--conversa":
 		busca = args[1]
 	default:
-		return errors.New("uso: whatsapp-reader vocabulario [--conversa <nome>] | instalar <arquivo.txt> | remover <pacote>")
+		return errors.New("uso: whatsapp-bridge vocabulario [--conversa <nome>] | instalar <arquivo.txt> | remover <pacote>")
 	}
 
 	fontes := fontesDeVocabulario(dir)
@@ -292,7 +292,7 @@ func removerVocabulario(w io.Writer, dir, pacote string) error {
 	destino := filepath.Join(dir, pastaVocabularios, arquivoDePacote(pacote)+".txt")
 	if arquivoDePacote(pacote) == "base" {
 		// O base mora no binário: desligar é pôr um vazio com o mesmo nome por cima.
-		vazio := "# pacote: base\n# Desligado por `whatsapp-reader vocabulario remover base`.\n# Apague este arquivo para voltar ao base embutido.\n"
+		vazio := "# pacote: base\n# Desligado por `whatsapp-bridge vocabulario remover base`.\n# Apague este arquivo para voltar ao base embutido.\n"
 		if err := gravarPacote(destino, []byte(vazio)); err != nil {
 			return err
 		}

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kapstanhq/whatsapp-reader/transcricao/openai"
-	"github.com/kapstanhq/whatsapp-reader/transcricao/whispercpp"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao/openai"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao/whispercpp"
 )
 
 func ambiente(vars map[string]string) func(string) string {
@@ -42,7 +42,7 @@ func TestMontarMotorAchaOModeloBaixado(t *testing.T) {
 		{"os dois: o preferido", []string{"ggml-small-q5_1.bin", "ggml-large-v3-turbo-q5_0.bin"}, nil, "ggml-large-v3-turbo-q5_0.bin"},
 		{"um que a ponte não conhece", []string{"ggml-medium.bin", "leia-me.txt"}, nil, "ggml-medium.bin"},
 		{"o ambiente manda", []string{"ggml-small-q5_1.bin"},
-			map[string]string{"WHATSAPP_READER_WHISPER_MODELO": "D:/modelos/ggml-base.bin"}, "D:/modelos/ggml-base.bin"},
+			map[string]string{"WHATSAPP_BRIDGE_WHISPER_MODELO": "D:/modelos/ggml-base.bin"}, "D:/modelos/ggml-base.bin"},
 	}
 	for _, c := range casos {
 		t.Run(c.nome, func(t *testing.T) {
@@ -65,11 +65,11 @@ func TestMontarMotorAchaOModeloBaixado(t *testing.T) {
 
 func TestMontarMotorAPI(t *testing.T) {
 	m := montarMotor(t.TempDir(), ambiente(map[string]string{
-		"WHATSAPP_READER_TRANSCRICAO": " API ",
-		"WHATSAPP_READER_API_URL":     "https://api.groq.com/openai/v1",
-		"WHATSAPP_READER_API_CHAVE":   "gsk_nao_pode_aparecer",
-		"WHATSAPP_READER_API_MODELO":  "whisper-large-v3-turbo",
-		"WHATSAPP_READER_IDIOMA":      "es",
+		"WHATSAPP_BRIDGE_TRANSCRICAO": " API ",
+		"WHATSAPP_BRIDGE_API_URL":     "https://api.groq.com/openai/v1",
+		"WHATSAPP_BRIDGE_API_CHAVE":   "gsk_nao_pode_aparecer",
+		"WHATSAPP_BRIDGE_API_MODELO":  "whisper-large-v3-turbo",
+		"WHATSAPP_BRIDGE_IDIOMA":      "es",
 	}))
 	if _, ok := m.motor.(*openai.Motor); !ok || m.modo != modoAPI || !m.temChave || m.idioma != "es" {
 		t.Fatalf("motor = %+v", m)
@@ -81,8 +81,8 @@ func TestMontarMotorAPI(t *testing.T) {
 
 func TestMontarMotorNaoPegaAChaveDeOutroPrograma(t *testing.T) {
 	m := montarMotor(t.TempDir(), ambiente(map[string]string{
-		"WHATSAPP_READER_TRANSCRICAO": "api",
-		"WHATSAPP_READER_API_URL":     "https://api.openai.com/v1",
+		"WHATSAPP_BRIDGE_TRANSCRICAO": "api",
+		"WHATSAPP_BRIDGE_API_URL":     "https://api.openai.com/v1",
 		"OPENAI_API_KEY":              "sk-do-ambiente",
 	}))
 	if m.temChave {
@@ -95,7 +95,7 @@ func TestMontarMotorNaoPegaAChaveDeOutroPrograma(t *testing.T) {
 
 func TestMontarMotorDesligada(t *testing.T) {
 	for valor, comProblema := range map[string]bool{"desligada": false, "whisper": true} {
-		m := montarMotor(t.TempDir(), ambiente(map[string]string{"WHATSAPP_READER_TRANSCRICAO": valor}))
+		m := montarMotor(t.TempDir(), ambiente(map[string]string{"WHATSAPP_BRIDGE_TRANSCRICAO": valor}))
 		if m.motor != nil || m.modo != modoDesligada || !strings.HasPrefix(m.descricao, "DESLIGADA") {
 			t.Errorf("%s: %+v", valor, m)
 		}

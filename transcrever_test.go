@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kapstanhq/whatsapp-reader/transcricao"
+	"github.com/jonatassalgado/whatsapp-bridge/transcricao"
 )
 
 /* O transcritor com um motor de mentira: ele devolve o texto ou o erro que o

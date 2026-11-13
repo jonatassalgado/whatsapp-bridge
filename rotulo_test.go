@@ -110,7 +110,7 @@ func TestTranscricaoParada(t *testing.T) {
 	if p := b.transcricaoParada(ctx); p != "" {
 		t.Errorf("motor de pé = %q", p)
 	}
-	b.Anotar(ctx, "transcricao_motor", "DESLIGADA por WHATSAPP_READER_TRANSCRICAO=desligada")
+	b.Anotar(ctx, "transcricao_motor", "DESLIGADA por WHATSAPP_BRIDGE_TRANSCRICAO=desligada")
 	if p := b.transcricaoParada(ctx); !strings.Contains(p, "desligada") {
 		t.Errorf("desligada = %q", p)
 	}

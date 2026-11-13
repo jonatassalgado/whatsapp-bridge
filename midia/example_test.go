@@ -9,7 +9,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types/events"
 
-	"github.com/kapstanhq/whatsapp-reader/midia"
+	"github.com/jonatassalgado/whatsapp-bridge/midia"
 )
 
 // O ciclo inteiro de um anexo: guardar no handler, baixar num worker, e pedir
