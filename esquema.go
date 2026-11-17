@@ -107,6 +107,13 @@ CREATE INDEX IF NOT EXISTS idx_postagens_em ON postagens(em DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_postagens_chave ON postagens(canal, chave)
   WHERE chave IS NOT NULL AND estado = 'postado';
 `},
+	// A série: o id que as mensagens do mesmo post levam, para o espaço entre
+	// elas ser de 3 s e não de 60. Coluna nula e sem default: o binário da 0.3.0,
+	// que ainda grava sem ela, segue gravando, e a linha antiga lê NULL, que é
+	// "sem série" — o espaço de sempre.
+	{4, "série da postagem em canal", `
+ALTER TABLE postagens ADD COLUMN serie TEXT;
+`},
 }
 
 // Devolve a versão em que o banco ficou.

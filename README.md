@@ -206,6 +206,7 @@ whatsapp-bridge serve --canais --numero +5551...    # 1ª vez: pareia por códig
 whatsapp-bridge canal listar                        # canais que a conta segue ou administra
 whatsapp-bridge canal criar "Cumbia em POA" --descricao "…" --foto capa.jpg
 whatsapp-bridge canal postar 1203…@newsletter --texto "…" --imagem cartaz.jpg --chave evento-123
+whatsapp-bridge canal serie 1203…@newsletter quarta-18.json    # um post de várias mensagens, em ordem
 ```
 
 - **Pareamento por código.** Com `--numero`, o `serve` mostra oito letras em vez
@@ -214,10 +215,41 @@ whatsapp-bridge canal postar 1203…@newsletter --texto "…" --imagem cartaz.jp
   app (um número virtual no WhatsApp Business, por exemplo).
 - **Só canal da conta.** Antes de postar, a ponte lê o canal e confere o papel da
   conta. Seguidor não posta; pessoa, grupo e lista são recusados pelo tipo.
-- **Tetos** (contados do banco, reiniciar não zera): 60 s entre duas postagens,
-  4 por canal por hora, 12 por hora somando os canais, 40 em 24 h, e o mesmo
-  texto no mesmo canal só uma vez em 24 h. Os números moram no topo de
-  `canais.go`, e a recusa diz qual deles barrou.
+- **Tetos** (contados do banco, reiniciar não zera): 60 s entre dois posts
+  diferentes (ou duas postagens sem série), 3 s entre duas mensagens da mesma
+  série, 60 mensagens por canal por hora, 120 por hora somando os canais, 400 em
+  24 h, e o mesmo texto no mesmo canal só uma vez em 24 h. Os números moram no
+  topo de `canais.go`, e a recusa diz qual deles barrou.
+- **Série.** Um post temático são umas vinte mensagens seguidas, de texto e de
+  imagem. As mensagens do mesmo post levam o mesmo id (`canal postar --serie
+  <id>`), e **só entre elas, no mesmo canal,** o espaço cai de 60 s para 3 s. Os
+  tetos por hora e por dia contam cada mensagem, de série ou não: a série
+  encurta a espera, não o limite. A série é guardada na coluna `serie` de
+  `postagens`; a linha de antes dela lê NULL e segue com os 60 s.
+- **`canal serie <jid> <arquivo.json>`** posta um post inteiro. O arquivo é uma
+  lista de `{"texto": "…", "imagem": "/caminho/absoluto.jpg"}`, cada item com
+  texto, imagem ou os dois (o texto vira legenda):
+
+  ```json
+  [
+    {"texto": "*Quarta, 18 de novembro*"},
+    {"texto": "Sexta tem cumbia no Bar do Zé", "imagem": "/home/eu/posts/cartaz.jpg"},
+    {"imagem": "/home/eu/posts/mapa.png"}
+  ]
+  ```
+
+  Os itens saem **um por vez, na ordem**, pela mesma rota e com as mesmas travas
+  de `canal postar`, esperando o espaço da série entre um e outro. Nada muda na
+  promessa: só canal da própria conta, e nunca lista nem pessoa. A série leva o
+  nome do arquivo sem a extensão (`quarta-18`), ou o `--serie`. O item n sai com
+  a chave `<série>-<nn>` (`quarta-18-01`, `quarta-18-02`…): rodar o mesmo comando
+  de novo **pula o que já saiu e retoma no primeiro item que não saiu**, então
+  não reordene nem apague itens de uma série já começada. O arquivo e as imagens
+  são conferidos antes de o primeiro item sair. Sai uma linha de JSON por item
+  (`postado`, `pulado` ou `parou`). Se o daemon pedir espera (`espere N s`), o
+  comando espera e tenta de novo, até 3 vezes; qualquer outra recusa (um teto,
+  um texto repetido, o canal que não é da conta) para a série e diz qual item e
+  por quê.
 - **`--chave`** torna a postagem idempotente: repetir a mesma chave no mesmo canal
   devolve a postagem que já saiu, sem postar de novo. Quem chama pode tentar de
   novo depois de um timeout sem medo de duplicar.

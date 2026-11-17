@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"strings"
@@ -29,13 +30,21 @@ import (
    atender gente não ganha um botão de disparo por ter atualizado o binário.
 
    As travas contam do BANCO, como as do modo conversa: reiniciar o daemon não
-   zera nada. Os tetos são de partida, ditos na recusa. */
+   zera nada. Os tetos são de partida, ditos na recusa.
+
+   A SÉRIE. Um post temático tem umas vinte mensagens seguidas (texto e imagem)
+   e, com 60 s entre duas postagens, levaria vinte minutos. Quem posta pode
+   marcar as mensagens do mesmo post com um id de série, e só entre duas
+   mensagens da MESMA série, no MESMO canal, o espaço cai para 3 s. Entre posts
+   diferentes, ou sem série, continua 60 s. Os tetos por hora e por dia contam
+   mensagens, séries ou não: a série encurta a espera, não o limite. */
 
 const (
-	canalEspaco       = 60 * time.Second // entre duas postagens quaisquer
-	canalHoraCanal    = 4                // postagens por canal por hora
-	canalHoraTotal    = 12               // postagens por hora, todos os canais
-	canalDiaTotal     = 40               // postagens em 24 h, todos os canais
+	canalEspaco       = 60 * time.Second // entre dois posts diferentes, ou duas postagens sem série
+	canalEspacoSerie  = 3 * time.Second  // entre duas mensagens da mesma série, no mesmo canal
+	canalHoraCanal    = 60               // mensagens por canal por hora
+	canalHoraTotal    = 120              // mensagens por hora, todos os canais
+	canalDiaTotal     = 400              // mensagens em 24 h, todos os canais
 	canalRepeteJanela = 24 * time.Hour   // o mesmo texto no mesmo canal
 	canalImagemMax    = 5 << 20          // 5 MB
 	canalTextoMax     = 4000
@@ -140,6 +149,7 @@ type pedidoPostar struct {
 	Texto  string `json:"texto"`
 	Imagem string `json:"imagem,omitempty"` // caminho de arquivo NESTA máquina
 	Chave  string `json:"chave,omitempty"`  // idempotência: a mesma chave não posta duas vezes
+	Serie  string `json:"serie,omitempty"`  // as mensagens do mesmo post levam o mesmo id: entre elas o espaço é curto
 }
 
 func (c *Canais) postar(r *http.Request) (any, error) {
@@ -154,6 +164,7 @@ func (c *Canais) postar(r *http.Request) (any, error) {
 	}
 	p.Texto = strings.TrimSpace(p.Texto)
 	p.Chave = strings.TrimSpace(p.Chave)
+	p.Serie = strings.TrimSpace(p.Serie)
 	if p.Texto == "" && p.Imagem == "" {
 		return nil, fmt.Errorf("nada para postar: falta texto ou imagem")
 	}
@@ -185,7 +196,7 @@ func (c *Canais) postar(r *http.Request) (any, error) {
 			fmt.Errorf("a conta não administra o canal %q (papel: %s): o modo canal só posta em canal da própria conta",
 				v.Nome, ou(v.Papel, "nenhum")))
 	}
-	if err := c.banco.CabeNoCanal(ctx, jid.String(), p.Texto, time.Now()); err != nil {
+	if err := c.banco.CabeNoCanal(ctx, jid.String(), p.Texto, p.Serie, time.Now()); err != nil {
 		return recusar(err.Error(), err)
 	}
 
@@ -264,14 +275,17 @@ func canalDestino(s string) (types.JID, error) {
 // -- o banco ---------------------------------------------------------------
 
 func (b *Banco) GravarPostagem(ctx context.Context, canal string, p pedidoPostar, estado, motivo, msgID string) error {
-	var chave sql.NullString
+	var chave, serie sql.NullString
 	if p.Chave != "" {
 		chave = sql.NullString{String: p.Chave, Valid: true}
 	}
+	if p.Serie != "" {
+		serie = sql.NullString{String: p.Serie, Valid: true}
+	}
 	_, err := b.db.ExecContext(ctx, `
-		INSERT INTO postagens (canal, chave, texto, imagem, estado, motivo, em, msg_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		canal, chave, p.Texto, p.Imagem, estado, motivo, time.Now().Unix(), msgID)
+		INSERT INTO postagens (canal, chave, texto, imagem, estado, motivo, em, msg_id, serie)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		canal, chave, p.Texto, p.Imagem, estado, motivo, time.Now().Unix(), msgID, serie)
 	return err
 }
 
@@ -290,13 +304,37 @@ func (b *Banco) PostagemDaChave(ctx context.Context, canal, chave string) (strin
 	return id, time.Unix(em, 0), true
 }
 
-// As travas do modo canal, numa consulta só sobre o que de fato saiu.
-func (b *Banco) CabeNoCanal(ctx context.Context, canal, texto string, agora time.Time) error {
-	var ultimo sql.NullInt64
+// O espaço que a próxima mensagem precisa esperar depois da última que saiu:
+// curto só quando a última é do MESMO canal e da MESMA série, e a série não é
+// vazia. Banco antigo, sem a coluna preenchida, lê NULL e cai nos 60 s.
+func (b *Banco) espacoDevido(ctx context.Context, canal, serie string) (ultima time.Time, espaco time.Duration, ok bool, err error) {
+	var canalUltima string
+	var serieUltima sql.NullString
+	var em int64
+	err = b.db.QueryRowContext(ctx, `
+		SELECT canal, serie, em FROM postagens
+		 WHERE estado = 'postado' ORDER BY em DESC, id DESC LIMIT 1`).
+		Scan(&canalUltima, &serieUltima, &em)
+	if err == sql.ErrNoRows {
+		return time.Time{}, 0, false, nil
+	}
+	if err != nil {
+		return time.Time{}, 0, false, err
+	}
+	espaco = canalEspaco
+	if serie != "" && canalUltima == canal && serieUltima.Valid && serieUltima.String == serie {
+		espaco = canalEspacoSerie
+	}
+	return time.Unix(em, 0), espaco, true, nil
+}
+
+// As travas do modo canal: o espaço desde a última mensagem e, numa consulta
+// só, as contagens do que de fato saiu. Quem chama passa a série da mensagem
+// ("" quando não tem): ela só afasta o espaço de 60 s, nunca os tetos.
+func (b *Banco) CabeNoCanal(ctx context.Context, canal, texto, serie string, agora time.Time) error {
 	var horaCanal, horaTotal, dia, repetida int
 	err := b.db.QueryRowContext(ctx, `
-		SELECT MAX(em),
-		       COALESCE(SUM(CASE WHEN canal = ? AND em >= ? THEN 1 ELSE 0 END), 0),
+		SELECT COALESCE(SUM(CASE WHEN canal = ? AND em >= ? THEN 1 ELSE 0 END), 0),
 		       COALESCE(SUM(CASE WHEN em >= ? THEN 1 ELSE 0 END), 0),
 		       COUNT(*),
 		       COALESCE(SUM(CASE WHEN canal = ? AND texto = ? AND texto <> '' AND em >= ? THEN 1 ELSE 0 END), 0)
@@ -306,27 +344,37 @@ func (b *Banco) CabeNoCanal(ctx context.Context, canal, texto string, agora time
 		agora.Add(-time.Hour).Unix(),
 		canal, texto, agora.Add(-canalRepeteJanela).Unix(),
 		agora.Add(-24*time.Hour).Unix()).
-		Scan(&ultimo, &horaCanal, &horaTotal, &dia, &repetida)
+		Scan(&horaCanal, &horaTotal, &dia, &repetida)
 	if err != nil {
 		return err
 	}
-	if ultimo.Valid {
-		if d := agora.Sub(time.Unix(ultimo.Int64, 0)); d < canalEspaco {
-			return fmt.Errorf("espere %.0f s: o modo canal deixa %s entre duas postagens (canalEspaco em canais.go)",
-				(canalEspaco - d).Seconds(), canalEspaco)
+	ultima, espaco, houve, err := b.espacoDevido(ctx, canal, serie)
+	if err != nil {
+		return err
+	}
+	// O espaço conta desde a última mensagem que saiu, em qualquer canal. A
+	// recusa diz quantos segundos faltam, arredondados para cima ("espere N s"):
+	// é o que `canal serie` lê para esperar o bastante, sem adivinhar.
+	if d := agora.Sub(ultima); houve && d < espaco {
+		falta := int(math.Ceil((espaco - d).Seconds()))
+		if espaco == canalEspacoSerie {
+			return fmt.Errorf("espere %d s: dentro de uma série o modo canal deixa %s entre duas mensagens (canalEspacoSerie em canais.go)",
+				falta, espaco)
 		}
+		return fmt.Errorf("espere %d s: o modo canal deixa %s entre dois posts diferentes, ou entre duas postagens sem série (canalEspaco em canais.go)",
+			falta, espaco)
 	}
 	if repetida > 0 {
 		return fmt.Errorf("este mesmo texto já foi postado neste canal nas últimas %s", canalRepeteJanela)
 	}
 	if horaCanal >= canalHoraCanal {
-		return fmt.Errorf("já foram %d postagens neste canal na última hora, que é o teto (canalHoraCanal em canais.go)", horaCanal)
+		return fmt.Errorf("já foram %d mensagens neste canal na última hora, que é o teto (canalHoraCanal em canais.go)", horaCanal)
 	}
 	if horaTotal >= canalHoraTotal {
-		return fmt.Errorf("já foram %d postagens na última hora, somando os canais, que é o teto (canalHoraTotal)", horaTotal)
+		return fmt.Errorf("já foram %d mensagens na última hora, somando os canais, que é o teto (canalHoraTotal)", horaTotal)
 	}
 	if dia >= canalDiaTotal {
-		return fmt.Errorf("já foram %d postagens nas últimas 24 h, que é o teto (canalDiaTotal)", dia)
+		return fmt.Errorf("já foram %d mensagens nas últimas 24 h, que é o teto (canalDiaTotal)", dia)
 	}
 	return nil
 }

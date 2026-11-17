@@ -97,7 +97,7 @@ func main() {
   serve          mantém a conexão viva e grava o que chega
                  --numero <telefone> pareia por código, sem QR
                  --canais liga o modo canal (postagem sem prévia, só em canal da conta)
-  canal          lista, cria e posta em canais (precisa do serve --canais)
+  canal          lista, cria e posta em canais, e posta uma série (precisa do serve --canais)
   mcp            serve as tools para o agente (lê o banco)
   estado         diz se a ponte está de pé, conectada, e desde quando parou
   nao-contatar   quem não pode receber mensagem: sem argumento lista;

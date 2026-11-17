@@ -4,6 +4,34 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/), e
 as versões, o [SemVer](https://semver.org/lang/pt-BR/). Até a v1, uma versão
 menor pode mudar a API dos pacotes.
 
+## [0.3.1] — 2026-11-17
+
+### Novo
+
+- **Série no modo canal.** Um post temático, de umas vinte mensagens de texto e
+  imagem, sai numa rodada só. `canal postar` ganha `--serie <id>`: entre duas
+  mensagens da mesma série, no mesmo canal, o espaço é de 3 s; entre posts
+  diferentes, ou sem série, segue 60 s. A série fica na coluna nova `serie` da
+  tabela `postagens` (migração 4, só aditiva: o banco da 0.3.0 abre, e um
+  binário 0.3.0 ainda no ar continua gravando nele).
+- **`canal serie <jid> <arquivo.json>`** posta, um por vez e na ordem, os itens
+  `{"texto", "imagem"}` do arquivo, pela mesma rota e com as mesmas travas de
+  `canal postar`. A série é o nome do arquivo (ou `--serie`) e o item n leva a
+  chave `<série>-<nn>`: rodar de novo pula o que já saiu e retoma no primeiro que
+  não saiu. Espera e tenta de novo quando o daemon pede espaço (até 3 vezes);
+  qualquer outra recusa para a série, dizendo o item e o motivo. Uma linha de
+  JSON por item.
+- `canal --help` mostra a ajuda do modo canal.
+
+### Mudou
+
+- Os tetos do modo canal subiram, contando mensagens: 60 por canal por hora (eram
+  4), 120 por hora somando os canais (eram 12) e 400 em 24 h (eram 40). O mesmo
+  texto no mesmo canal segue só uma vez em 24 h, e a série encurta o espaço, não
+  os tetos.
+- A recusa de espaço agora diz os segundos que faltam, arredondados para cima
+  (`espere 42 s`), para quem chama esperar o que basta.
+
 ## [0.3.0] — 2026-11-13
 
 ### Novo
