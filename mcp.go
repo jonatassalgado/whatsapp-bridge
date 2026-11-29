@@ -143,7 +143,7 @@ func catalogo() []map[string]any {
 			"inputSchema": map[string]any{
 				"type": "object", "properties": props, "required": obrig,
 			},
-			// Vale para as quatro de leitura; as duas de envio sobrescrevem.
+			// Vale para as de leitura; as que mandam ou mudam algo sobrescrevem.
 			"annotations": map[string]any{"readOnlyHint": true},
 		}
 	}
@@ -202,6 +202,54 @@ func catalogo() []map[string]any {
 			map[string]any{"readOnlyHint": false, "destructiveHint": true, "openWorldHint": true,
 				"title": "Enviar a mensagem no WhatsApp"}),
 
+		// O modo destino. As quatro existem sempre na lista, e só funcionam com o
+		// daemon de pé em `serve --destinos`: desligado, as rotas não existem e a
+		// resposta diz como ligar. Ligar o modo é o consentimento (destinos.go).
+		tool("destino_listar",
+			"Os destinos confiáveis registrados (apelido, número, nome na agenda) e o teto do registro. "+
+				"Só com o daemon em `serve --destinos`.",
+			map[string]any{}, nil),
+
+		anotar(tool("destino_adicionar",
+			"Registra um destino confiável: um APELIDO para um número de telefone com DDI, ou `eu` para a conversa "+
+				"da própria conta («Mensagem para mim»). Depois disso enviar_destino manda para ele SEM PRÉVIA. "+
+				"Registre só quem a pessoa pediu para receber. O registro tem teto (5, ou o --destinos-max do serve), "+
+				"e quem está no nao-contatar é recusado. Só com o daemon em `serve --destinos`.",
+			map[string]any{
+				"apelido": str("nome curto que começa por letra: a–z, 0–9, - e _ (ex.: eu, socia)"),
+				"numero":  str("o telefone com DDI, só dígitos (5551999998888), ou `eu`"),
+			},
+			[]string{"apelido", "numero"}),
+			map[string]any{"readOnlyHint": false, "destructiveHint": false,
+				"title": "Registrar um destino confiável"}),
+
+		anotar(tool("destino_remover",
+			"Tira um destino do registro: enviar_destino deixa de mandar para ele. Só com `serve --destinos`.",
+			map[string]any{"apelido": str("o apelido, como destino_listar mostra")},
+			[]string{"apelido"}),
+			map[string]any{"readOnlyHint": false, "destructiveHint": true,
+				"title": "Remover um destino confiável"}),
+
+		anotar(tool("enviar_destino",
+			"MANDA, SEM PRÉVIA, uma mensagem para UM destino do registro, pelo apelido — nunca por número. "+
+				"Texto, ou um anexo (imagem JPEG/PNG, vídeo MP4 H.264+AAC, ou documento) com o texto de legenda. "+
+				"Para várias mensagens do mesmo post, chame uma vez por mensagem, com o mesmo `serie`: entre elas o "+
+				"espaço é de 3 s, e de 60 s entre posts diferentes. Passe `chave` única por mensagem: repetir a chave "+
+				"devolve o que já saiu, sem mandar de novo. Recusas de espaço dizem \"espere N s\". "+
+				"Só com o daemon em `serve --destinos`.",
+			map[string]any{
+				"apelido":   str("o apelido de UM destino, como destino_listar mostra"),
+				"texto":     str("o texto, ou a legenda do anexo"),
+				"imagem":    str("caminho absoluto de uma imagem JPEG ou PNG nesta máquina"),
+				"video":     str("caminho absoluto de um vídeo MP4 (H.264 e AAC) nesta máquina"),
+				"documento": str("caminho absoluto de um documento nesta máquina"),
+				"chave":     str("id único desta mensagem, para repetir sem duplicar"),
+				"serie":     str("o id do post, igual em todas as mensagens dele"),
+			},
+			[]string{"apelido"}),
+			map[string]any{"readOnlyHint": false, "destructiveHint": true, "openWorldHint": true,
+				"title": "Mandar para um destino confiável, sem prévia"}),
+
 		tool("estado_da_ponte",
 			"A SAÚDE da ponte e o que ela tem guardado: se o daemon está de pé, se está conectado, "+
 				"há quanto tempo o histórico parou de crescer, como andam os áudios e a transcrição, e o número desta conta. "+
@@ -220,6 +268,14 @@ func executar(ctx context.Context, b *Banco, dir, nome string, args json.RawMess
 		Limite   int    `json:"limite"`
 		Texto    string `json:"texto"`
 		Previa   string `json:"previa"`
+
+		Apelido   string `json:"apelido"`
+		Numero    string `json:"numero"`
+		Imagem    string `json:"imagem"`
+		Video     string `json:"video"`
+		Documento string `json:"documento"`
+		Chave     string `json:"chave"`
+		Serie     string `json:"serie"`
 	}
 	if len(args) > 0 {
 		json.Unmarshal(args, &a)
@@ -340,6 +396,28 @@ func executar(ctx context.Context, b *Banco, dir, nome string, args json.RawMess
 		}
 		return fmt.Sprintf("enviada para %s (%s) · id %s",
 			campo(res, "para"), campo(res, "conversa"), campo(res, "id")), nil
+
+	case "destino_listar", "destino_adicionar", "destino_remover", "enviar_destino":
+		rota, corpo := "/destino/listar", any(map[string]any{})
+		switch nome {
+		case "destino_adicionar":
+			rota, corpo = "/destino/adicionar", pedidoDestino{Apelido: a.Apelido, Numero: a.Numero, Origem: "mcp"}
+		case "destino_remover":
+			rota, corpo = "/destino/remover", pedidoDestino{Apelido: a.Apelido}
+		case "enviar_destino":
+			rota, corpo = cliDestino.rota, pedidoPostar{Destino: a.Apelido, Texto: a.Texto,
+				Imagem: a.Imagem, Video: a.Video, Documento: a.Documento, Chave: a.Chave, Serie: a.Serie}
+		}
+		elo, err := eloVivo(ctx, b, dir)
+		if err != nil {
+			return "", err
+		}
+		res, err := elo.pedir(ctx, rota, corpo)
+		if err != nil {
+			return "", cliDestino.semModo(err)
+		}
+		j, _ := json.MarshalIndent(res, "", "  ")
+		return string(j), nil
 
 	case "estado_da_ponte":
 		// Antes isto contava o banco e mais nada — e o banco de um daemon morto
