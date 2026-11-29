@@ -2,15 +2,22 @@
 
 **Uma ponte entre o WhatsApp e um agente (Claude Code, ou qualquer cliente MCP).
 Lê as suas conversas; manda uma mensagem por vez, só depois de alguém ver o
-texto e para quem vai; e, num segundo modo desligado por padrão, posta sozinho
-nos canais que a própria conta administra.**
+texto e para quem vai; e, em dois modos desligados por padrão, manda sozinho:
+nos canais que a própria conta administra, ou para os poucos destinos que você
+registrou — a sua própria conversa, por exemplo.**
 
 > *WhatsApp bridge for agents, over MCP and a small CLI. Reading is unrestricted.
 > Conversation mode sends one message to one person, gated on a preview a human
 > must see first; bulk messaging to people cannot be expressed by the API. Channel
 > mode (off unless `serve --canais`) posts on its own, but only to WhatsApp
-> Channels the account owns or admins, under hourly and daily caps. Voice notes are
-> transcribed locally (whisper.cpp) or through an OpenAI-compatible API. Go over
+> Channels the account owns or admins, under hourly and daily caps. Trusted
+> destinations mode (off unless `serve --destinos`) sends on its own — text, JPEG/PNG,
+> H.264/AAC MP4 video or documents — but only to a short registry of aliases (5 by
+> default, 20 at most; `eu` is the account's own chat), one alias per call, with
+> per-destination hourly and daily caps, idempotency keys, and the do-not-contact
+> list always winning. Starting `serve` with the flag is the consent: with it on, the
+> agent may add, list and remove destinations through MCP or the CLI. Voice notes
+> are transcribed locally (whisper.cpp) or through an OpenAI-compatible API. Go over
 > whatsmeow, no CGO. Docs are in Portuguese.*
 
 Até a versão 0.2 o projeto se chamava `whatsapp-reader` e servia só à
@@ -19,11 +26,12 @@ de imóveis. Quem já usa não perde nada: a pasta antiga (`~/.kapstan/whatsapp-
 continua sendo lida, e as variáveis `WHATSAPP_READER_*` valem quando a
 `WHATSAPP_BRIDGE_*` correspondente não foi definida.
 
-## Os dois modos
+## Os três modos
 
 ```
-modo conversa   pessoa a pessoa      prévia obrigatória, uma por vez     sempre ligado
-modo canal      só canal da conta    sem prévia, com tetos por hora/dia  serve --canais
+modo conversa   pessoa a pessoa          prévia obrigatória, uma por vez           sempre ligado
+modo canal      só canal da conta        sem prévia, com tetos por hora/dia        serve --canais
+modo destino    só destino registrado    sem prévia, com tetos por destino e dia   serve --destinos
 ```
 
 **Modo conversa** — o de sempre. Enviar em massa é o que faz uma conta de
@@ -40,6 +48,18 @@ modo posta sem prévia, para um agendador ou script rodar sem ninguém olhando �
 mas **só em canal que a própria conta administra** (dono ou admin), nunca em
 pessoa, grupo ou lista. Ele vem desligado: sem `serve --canais`, as rotas nem
 existem. Detalhes em [Modo canal](#modo-canal).
+
+**Modo destino** — para receber. Quem produz peças por agendador quer vê-las
+no próprio WhatsApp, onde dá para tocar o vídeo e repassar em dois toques, e
+canal não serve, porque canal é público. Este modo manda sem prévia, mas **só
+para um apelido do registro**: o pedido traz `eu` ou `socia`, nunca um número,
+e um apelido que não está lá é recusado. O registro é curto — 5 destinos, até
+20 com `--destinos-max` —, cada envio vai para **um** apelido, e os tetos são
+por destino, por hora e por dia. **Ligar o modo é o consentimento:** sem `serve
+--destinos`, nem o envio nem o registro existem; ligado, o agente registra,
+lista e remove destinos pelo MCP ou pela CLI. O `nao-contatar.txt` ganha sempre.
+Por que 5, e por que o disparo continua sem forma, em
+[Modo destino](#modo-destino).
 
 **Use um número dedicado para o modo canal**, não o pessoal: quem segue não vê o
 número do admin, mas uma conta que posta por automação corre o risco de ser
@@ -65,6 +85,10 @@ rotulo.go       o que o agente lê de cada áudio
 mcp.go          o protocolo MCP, JSON-RPC sobre stdio, escrito à mão
 ponte.go        o elo entre os dois processos, e as travas do envio
 envios.go       a tabela de envios: o que saiu, o que foi recusado, e por quê
+sem_previa.go   o motor dos dois modos que mandam sem prévia: chave, tetos, série
+canais.go       o modo canal: só canal da conta
+destinos.go     o modo destino: o registro, o `eu`, o teto de destinos
+anexos.go       imagem, vídeo e documento, conferidos antes de subir
 cuidados.go     a lista de não contatar, a prévia que envelhece, a digitação
 main.go         os subcomandos
 
@@ -253,11 +277,81 @@ whatsapp-bridge canal serie 1203…@newsletter quarta-18.json    # um post de v�
 - **`--chave`** torna a postagem idempotente: repetir a mesma chave no mesmo canal
   devolve a postagem que já saiu, sem postar de novo. Quem chama pode tentar de
   novo depois de um timeout sem medo de duplicar.
-- **Imagem** JPEG ou PNG até 5 MB, com o texto como legenda.
+- **Imagem** JPEG ou PNG até 5 MB, ou **vídeo** MP4 até 16 MB (`--video`), com
+  o texto como legenda. O vídeo precisa ser H.264, com som AAC se tiver som: é o
+  que toca em todo celular. A ponte abre o MP4 e confere os codecs antes de
+  subir; HEVC, MOV e MP3 dentro do MP4 são recusados com o comando do ffmpeg que
+  converte. Documento não: o WhatsApp não mostra documento em canal.
 - **Tudo fica registrado** na tabela `postagens`: o que saiu e o que foi recusado,
   com o motivo.
 - **O celular precisa aparecer.** Um aparelho vinculado cai quando o celular
   principal fica cerca de 14 dias sem se conectar. O `estado` mostra a queda.
+
+## Modo destino
+
+```sh
+whatsapp-bridge serve --destinos                     # liga o modo destino (com --canais, os dois)
+whatsapp-bridge serve --destinos --destinos-max 3    # o teto do registro: 5 sem a opção, até 20
+whatsapp-bridge destino adicionar eu eu              # a sua própria conversa, «Mensagem para mim»
+whatsapp-bridge destino adicionar socia 5551988887777
+whatsapp-bridge destino listar
+whatsapp-bridge destino remover socia
+whatsapp-bridge enviar-destino eu --imagem story.jpg --chave story-29-01
+whatsapp-bridge enviar-destino eu --video convite.mp4 --legenda "sexta" --chave convite-29
+whatsapp-bridge enviar-destino socia --documento cardapio.pdf --chave cardapio-dez
+whatsapp-bridge destino serie eu story-29.json      # várias mensagens, em ordem
+```
+
+- **Ligar é o consentimento.** O modo vem desligado: sem `--destinos`, as rotas
+  do daemon não existem — nem a de mandar, nem as do registro —, e a CLI e o MCP
+  respondem como ligar. Quem sobe o daemon com a flag está dizendo que, nesta
+  máquina, o agente pode manter uma lista curta de destinos e mandar para eles
+  sem prévia. Ligado, registrar, listar e remover não pedem mais nada, pela CLI
+  ou pelo MCP; o registro guarda de onde veio cada destino (`cli` ou `mcp`).
+- **Só apelido.** O envio diz o destino por apelido, e o apelido começa por
+  letra: um número no lugar do apelido é recusado, e um apelido que não está no
+  registro também. Não existe destinatário livre neste modo.
+- **`eu`** é a conversa da própria conta consigo mesma. O registro guarda `eu`, e
+  não o número: o daemon lê o número da sessão na hora de mandar, e um
+  pareamento novo leva o `eu` junto.
+- **Por que o disparo para gente continua sem forma.** O pedido leva **um**
+  apelido, e não uma lista — é string, como no modo conversa. E o registro tem
+  teto: **5** por padrão, porque é menos do que as 6 conversas distintas por hora
+  que o modo conversa já chama de lote, com prévia e tudo. Mesmo que todos os
+  destinos recebam na mesma hora, este modo alcança menos gente do que uma
+  pessoa atendendo à mão. O `--destinos-max` sobe até 20 e não passa disso:
+  acima, o registro vira lista de transmissão por outro nome. Um daemon que sobe
+  com teto menor do que o registro tem não manda para ninguém até sobrar o teto.
+- **O `nao-contatar.txt` ganha sempre:** o número que está lá não entra no
+  registro, e quem já estava registrado deixa de receber. Grupo, canal e lista de
+  transmissão não entram: o registro só aceita telefone com DDI, ou `eu`.
+- **Tetos** (contados do banco, separados dos do canal): 60 s entre dois posts
+  diferentes, 3 s entre duas mensagens da mesma série, 20 mensagens por destino
+  por hora e 60 em 24 h, 40 por hora e 150 em 24 h somando os destinos, e o
+  mesmo texto para o mesmo destino só depois de 10 min. Os números moram no topo
+  de `destinos.go`, e a recusa diz qual deles barrou.
+- **`--chave`**, como no canal: repetir a chave devolve o envio que já saiu.
+- **Anexos:** imagem JPEG ou PNG, vídeo MP4 H.264/AAC, documento até 100 MB —
+  um por mensagem, com o texto (`--texto` ou `--legenda`) de legenda. É o mesmo
+  leitor do modo canal.
+- **Série:** `destino serie <apelido> <arquivo.json>` tem o formato e o
+  comportamento de `canal serie` — chave `<série>-<nn>`, retoma no primeiro que
+  não saiu, espera quando o daemon pede. Uma peça para os Stories, a imagem e
+  depois o link sozinho, para colar no adesivo de link:
+
+  ```json
+  [
+    {"imagem": "/home/eu/pecas/story-29.jpg"},
+    {"texto": "https://exemplo.com/a-peca"}
+  ]
+  ```
+
+- **O primeiro contato** com quem nunca trocou mensagem com a conta é recusado
+  pelo WhatsApp (erro 463, como no modo conversa). O registro avisa quando não há
+  conversa com o número, e o envio traduz o erro.
+- **Tudo fica registrado** na tabela `postagens`, com `modo = 'destino'` e o
+  apelido: o que saiu e o que foi recusado, com o motivo. O que saiu entra também
+  em `mensagens`, como no modo conversa.
 
 ## As tools
 
@@ -269,12 +363,16 @@ whatsapp-bridge canal serie 1203…@newsletter quarta-18.json    # um post de v�
 | `estado_da_ponte` | a SAÚDE: de pé? conectada? parada desde quando? — mais o que está guardado, a fila dos áudios, o motor de transcrição e o número da conta |
 | `preparar_envio` | MOSTRA a mensagem antes de ela sair: para quem, o nome, o texto |
 | `enviar_mensagem` | envia o que a prévia mostrou — uma por vez, nunca em lote |
+| `destino_listar` | os destinos registrados e o teto — só com `serve --destinos` |
+| `destino_adicionar` | registra um apelido para um número, ou `eu` — só com `serve --destinos` |
+| `destino_remover` | tira um destino do registro — só com `serve --destinos` |
+| `enviar_destino` | manda, sem prévia, para UM apelido do registro — só com `serve --destinos` |
 
 `ultima_interacao` existe porque uma das skills precisa saber há quantos dias
 um cliente sumiu e de quem foi a última palavra. As tools servem as skills, e
 não o contrário.
 
-As duas últimas são um PAR, e a separação é o mecanismo: `preparar_envio` não
+`preparar_envio` e `enviar_mensagem` são um PAR, e a separação é o mecanismo: `preparar_envio` não
 manda nada — devolve um código, o destinatário por nome (ou o telefone
 formatado, quando não está na agenda), o texto exato e um aviso quando a pessoa
 nunca respondeu. `enviar_mensagem` exige esse código e a REPETIÇÃO exata da

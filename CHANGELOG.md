@@ -4,6 +4,47 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/), e
 as versões, o [SemVer](https://semver.org/lang/pt-BR/). Até a v1, uma versão
 menor pode mudar a API dos pacotes.
 
+## [0.4.0] — 2026-11-29
+
+### Novo
+
+- **Modo destino (destinos confiáveis).** Um terceiro modo, desligado por
+  padrão, que manda sem prévia, mas só para um apelido de um registro curto:
+  `eu` (a conversa da própria conta) ou um número com DDI. Liga com `serve
+  --destinos`, e ligar é o consentimento: com ele, o agente registra, lista e
+  remove destinos pelo MCP (`destino_adicionar`, `destino_listar`,
+  `destino_remover`) ou pela CLI (`destino adicionar|listar|remover`), e manda
+  com `enviar_destino` / `enviar-destino`. Sem a flag, nenhuma rota do modo
+  existe, nem as do registro.
+- O registro tem teto: 5 destinos, ajustável com `serve --destinos-max` até 20.
+  O envio leva um apelido por chamada, e número solto é recusado. O
+  `nao-contatar.txt` ganha no registro e no envio. Tetos por destino (20 por
+  hora, 60 em 24 h), somados (40 por hora, 150 em 24 h), 60 s entre posts e 3 s
+  dentro de uma série, e a mesma `--chave` devolve o que já saiu.
+- `destino serie <apelido> <arquivo.json>`, no formato de `canal serie`.
+- **Vídeo**, nos dois modos sem prévia: `--video` e `"video"` na série. Só MP4
+  com H.264 e AAC, até 16 MB, conferido caixa a caixa antes de subir; o que não
+  toca em todo celular é recusado com o comando do ffmpeg que converte.
+- **Documento** no modo destino (`--documento`, até 100 MB). O canal não aceita:
+  o WhatsApp não mostra documento em canal.
+- `--legenda`, o mesmo que `--texto`, em `canal postar` e `destino enviar`.
+
+### Mudou
+
+- O modo canal e o modo destino passam pelo mesmo motor (`sem_previa.go`): a
+  chave, os tetos, o espaço da série, os anexos e o registro em `postagens`
+  são um caminho só. Os números do canal não mudaram, e cada modo conta só as
+  próprias postagens.
+- Migração 5, só aditiva: a tabela `destinos`, e em `postagens` as colunas
+  `modo`, `apelido`, `video` e `documento`. Uma linha gravada pela 0.3, sem
+  `modo`, conta como canal, e um binário 0.3 ainda no ar segue gravando.
+
+### Corrigido
+
+- Dois testes da esteira com workers usavam o dia fixo do cenário para a
+  mensagem e o relógio de verdade para a janela: passados os 7 dias, a nota de
+  voz nascia "antiga" e o teste falhava.
+
 ## [0.3.1] — 2026-11-17
 
 ### Novo
