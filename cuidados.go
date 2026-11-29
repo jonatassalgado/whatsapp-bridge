@@ -46,8 +46,11 @@ func soDigitos(s string) string {
 	return b.String()
 }
 
-func (e *Elo) pediuSilencio(jid types.JID) (bool, string) {
-	f, err := os.Open(filepath.Join(e.dir, arquivoSilencio))
+func (e *Elo) pediuSilencio(jid types.JID) (bool, string) { return pediuSilencioEm(e.dir, jid) }
+
+// A mesma lista vale para todo modo que fala com pessoa: o conversa e o destino.
+func pediuSilencioEm(dir string, jid types.JID) (bool, string) {
+	f, err := os.Open(filepath.Join(dir, arquivoSilencio))
 	if err != nil {
 		return false, "" // não existir é o caso comum, e não é erro
 	}

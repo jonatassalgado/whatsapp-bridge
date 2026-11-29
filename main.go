@@ -81,6 +81,15 @@ func main() {
 			fmt.Fprintln(os.Stderr, "erro:", err)
 			os.Exit(1)
 		}
+	case "destino", "enviar-destino":
+		args := os.Args[2:]
+		if cmd == "enviar-destino" {
+			args = append([]string{"enviar"}, args...)
+		}
+		if err := Destino(dir, args); err != nil {
+			fmt.Fprintln(os.Stderr, "erro:", err)
+			os.Exit(1)
+		}
 	case "verificar":
 		if err := Verificar(dir, os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "erro:", err)
@@ -97,7 +106,11 @@ func main() {
   serve          mantém a conexão viva e grava o que chega
                  --numero <telefone> pareia por código, sem QR
                  --canais liga o modo canal (postagem sem prévia, só em canal da conta)
+                 --destinos liga o modo destino (envio sem prévia, só para destinos registrados);
+                 --destinos-max <n> muda o teto do registro (5; até 20)
   canal          lista, cria e posta em canais, e posta uma série (precisa do serve --canais)
+  destino        registra, lista e remove destinos, e manda para um deles (precisa do serve --destinos)
+  enviar-destino o mesmo que destino enviar
   mcp            serve as tools para o agente (lê o banco)
   estado         diz se a ponte está de pé, conectada, e desde quando parou
   nao-contatar   quem não pode receber mensagem: sem argumento lista;
@@ -110,6 +123,8 @@ func main() {
 
   Ele LÊ sempre, e manda UMA por vez — com você vendo o texto e para quem
   vai, antes de sair. Disparo em massa não existe aqui: não há como pedir.
+  Sem prévia, só com a flag do modo: em canal da conta, ou para os poucos
+  destinos do registro.
 
   os dados ficam em ` + dir + `
   outro lugar: variável WHATSAPP_BRIDGE_DIR`)

@@ -2,21 +2,15 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
-	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"go.mau.fi/whatsmeow"
-	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
-	"google.golang.org/protobuf/proto"
 )
 
 /* O MODO CANAL. O modo conversa (ponte.go) manda UMA mensagem a UMA pessoa,
@@ -26,13 +20,16 @@ import (
    nenhum até aqui: `canalDestino` recusa tudo que não for canal, e o canal tem
    que ser da conta (dono ou admin).
 
+   O caminho do envio é o do motor sem prévia (sem_previa.go), o mesmo do modo
+   destino: aqui moram só os números do canal e a conferência do papel.
+
    Ele vem DESLIGADO. Só existe com `serve --canais`: quem usa a ponte para
    atender gente não ganha um botão de disparo por ter atualizado o binário.
 
    As travas contam do BANCO, como as do modo conversa: reiniciar o daemon não
    zera nada. Os tetos são de partida, ditos na recusa.
 
-   A SÉRIE. Um post temático tem umas vinte mensagens seguidas (texto e imagem)
+   A SÉRIE. Um post temático tem umas vinte mensagens seguidas (texto, imagem, vídeo)
    e, com 60 s entre duas postagens, levaria vinte minutos. Quem posta pode
    marcar as mensagens do mesmo post com um id de série, e só entre duas
    mensagens da MESMA série, no MESMO canal, o espaço cai para 3 s. Entre posts
@@ -46,28 +43,20 @@ const (
 	canalHoraTotal    = 120              // mensagens por hora, todos os canais
 	canalDiaTotal     = 400              // mensagens em 24 h, todos os canais
 	canalRepeteJanela = 24 * time.Hour   // o mesmo texto no mesmo canal
-	canalImagemMax    = 5 << 20          // 5 MB
-	canalTextoMax     = 4000
 )
 
 type Canais struct {
-	cli   *whatsmeow.Client
-	banco *Banco
-	mu    sync.Mutex // uma postagem por vez: as travas leem e gravam no mesmo passo
+	cli *whatsmeow.Client
+	sp  *SemPrevia // o motor sem prévia, o mesmo do modo destino
 }
 
 func (c *Canais) rotas(mux *http.ServeMux, rota func(func(*http.Request) (any, error)) http.HandlerFunc) {
 	mux.HandleFunc("/canal/listar", rota(c.listar))
 	mux.HandleFunc("/canal/criar", rota(c.criar))
-	mux.HandleFunc("/canal/postar", rota(c.postar))
+	mux.HandleFunc("/canal/postar", rota(c.sp.rota(c)))
 }
 
-func (c *Canais) conectado() error {
-	if !c.cli.IsConnected() || !c.cli.IsLoggedIn() {
-		return fmt.Errorf("a ponte não está conectada ao WhatsApp")
-	}
-	return nil
-}
+func (c *Canais) conectado() error { return c.sp.conectado() }
 
 // -- listar ----------------------------------------------------------------
 
@@ -144,120 +133,40 @@ func (c *Canais) criar(r *http.Request) (any, error) {
 
 // -- postar ----------------------------------------------------------------
 
-type pedidoPostar struct {
-	Canal  string `json:"canal"`
-	Texto  string `json:"texto"`
-	Imagem string `json:"imagem,omitempty"` // caminho de arquivo NESTA máquina
-	Chave  string `json:"chave,omitempty"`  // idempotência: a mesma chave não posta duas vezes
-	Serie  string `json:"serie,omitempty"`  // as mensagens do mesmo post levam o mesmo id: entre elas o espaço é curto
+/* Postar é o motor sem prévia (sem_previa.go) com as regras do canal: o alvo
+   é um jid …@newsletter, e antes de mandar a ponte lê o canal e confere que a
+   conta é dona ou admin. */
+
+var regrasCanal = regrasSemPrevia{
+	modo: "canal", plural: "canais", arquivo: "canais.go",
+	espaco: canalEspaco, espacoSerie: canalEspacoSerie,
+	horaAlvo: canalHoraCanal, horaTotal: canalHoraTotal, diaTotal: canalDiaTotal,
+	repete: canalRepeteJanela,
 }
 
-func (c *Canais) postar(r *http.Request) (any, error) {
-	var p pedidoPostar
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&p); err != nil {
-		return nil, err
-	}
-	ctx := r.Context()
+func (c *Canais) regras() *regrasSemPrevia { return &regrasCanal }
+
+func (c *Canais) alvo(_ context.Context, p *pedidoPostar) (alvoSemPrevia, error) {
 	jid, err := canalDestino(p.Canal)
 	if err != nil {
-		return nil, err
+		return alvoSemPrevia{}, err
 	}
-	p.Texto = strings.TrimSpace(p.Texto)
-	p.Chave = strings.TrimSpace(p.Chave)
-	p.Serie = strings.TrimSpace(p.Serie)
-	if p.Texto == "" && p.Imagem == "" {
-		return nil, fmt.Errorf("nada para postar: falta texto ou imagem")
-	}
-	if len([]rune(p.Texto)) > canalTextoMax {
-		return nil, fmt.Errorf("texto com %d caracteres; o teto é %d", len([]rune(p.Texto)), canalTextoMax)
-	}
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	// A mesma chave já saiu: devolve o que saiu, sem postar de novo. É o que
-	// deixa quem chama repetir depois de um timeout sem medo.
-	if id, em, ok := c.banco.PostagemDaChave(ctx, jid.String(), p.Chave); ok {
-		return map[string]any{"id": id, "em": em.Unix(), "canal": jid.String(), "repetida": true}, nil
-	}
-	recusar := func(motivo string, err error) (any, error) {
-		c.banco.GravarPostagem(context.Background(), jid.String(), p, "recusado", motivo, "")
-		return nil, err
-	}
-	if err := c.conectado(); err != nil {
-		return nil, err
-	}
-	meta, err := c.cli.GetNewsletterInfo(ctx, jid)
-	if err != nil {
-		return nil, fmt.Errorf("ler o canal %s: %w", jid, err)
-	}
-	if v := vistoDe(meta); !v.Posta {
-		return recusar("a conta não administra o canal",
-			fmt.Errorf("a conta não administra o canal %q (papel: %s): o modo canal só posta em canal da própria conta",
-				v.Nome, ou(v.Papel, "nenhum")))
-	}
-	if err := c.banco.CabeNoCanal(ctx, jid.String(), p.Texto, p.Serie, time.Now()); err != nil {
-		return recusar(err.Error(), err)
-	}
-
-	msg, extra, err := c.montar(ctx, p)
-	if err != nil {
-		return recusar(err.Error(), err)
-	}
-	env, cancela := context.WithTimeout(ctx, 90*time.Second)
-	defer cancela()
-	resp, err := c.cli.SendMessage(env, jid, msg, extra...)
-	if err != nil {
-		return recusar(err.Error(), fmt.Errorf("postar no canal: %w", err))
-	}
-	c.banco.GravarPostagem(context.Background(), jid.String(), p, "postado", "", resp.ID)
-	return map[string]any{"id": resp.ID, "em": resp.Timestamp.Unix(), "canal": jid.String(),
-		"nome": meta.ThreadMeta.Name.Text}, nil
+	return alvoSemPrevia{jid: jid, canal: true, resposta: map[string]any{"canal": jid.String()}}, nil
 }
 
-func (c *Canais) montar(ctx context.Context, p pedidoPostar) (*waE2E.Message, []whatsmeow.SendRequestExtra, error) {
-	if p.Imagem == "" {
-		return &waE2E.Message{Conversation: proto.String(p.Texto)}, nil, nil
-	}
-	dados, err := lerImagem(p.Imagem)
+func (c *Canais) autorizar(ctx context.Context, a *alvoSemPrevia) error {
+	meta, err := c.cli.GetNewsletterInfo(ctx, a.jid)
 	if err != nil {
-		return nil, nil, err
+		return fmt.Errorf("ler o canal %s: %w", a.jid, err)
 	}
-	// Canal não é cifrado ponta a ponta: a mídia sobe sem chave, por um upload
-	// próprio, e o envio leva o handle dela.
-	up, err := c.cli.UploadNewsletter(ctx, dados, whatsmeow.MediaImage)
-	if err != nil {
-		return nil, nil, fmt.Errorf("subir a imagem: %w", err)
+	v := vistoDe(meta)
+	if !v.Posta {
+		return fmt.Errorf("a conta não administra o canal %q (papel: %s): o modo canal só posta em canal da própria conta",
+			v.Nome, ou(v.Papel, "nenhum"))
 	}
-	img := &waE2E.ImageMessage{
-		Mimetype:   proto.String(http.DetectContentType(dados)),
-		URL:        proto.String(up.URL),
-		DirectPath: proto.String(up.DirectPath),
-		FileSHA256: up.FileSHA256,
-		FileLength: proto.Uint64(up.FileLength),
-	}
-	if p.Texto != "" {
-		img.Caption = proto.String(p.Texto)
-	}
-	return &waE2E.Message{ImageMessage: img}, []whatsmeow.SendRequestExtra{{MediaHandle: up.Handle}}, nil
-}
-
-func lerImagem(caminho string) ([]byte, error) {
-	info, err := os.Stat(caminho)
-	if err != nil {
-		return nil, fmt.Errorf("imagem: %w", err)
-	}
-	if info.Size() > canalImagemMax {
-		return nil, fmt.Errorf("imagem com %d bytes; o teto é %d", info.Size(), canalImagemMax)
-	}
-	dados, err := os.ReadFile(caminho)
-	if err != nil {
-		return nil, err
-	}
-	if t := http.DetectContentType(dados); t != "image/jpeg" && t != "image/png" {
-		return nil, fmt.Errorf("imagem precisa ser JPEG ou PNG (veio %s)", t)
-	}
-	return dados, nil
+	a.nome = v.Nome
+	a.resposta["nome"] = v.Nome
+	return nil
 }
 
 // Só canal. O resto é do modo conversa, e lá continua com prévia.
@@ -275,106 +184,10 @@ func canalDestino(s string) (types.JID, error) {
 // -- o banco ---------------------------------------------------------------
 
 func (b *Banco) GravarPostagem(ctx context.Context, canal string, p pedidoPostar, estado, motivo, msgID string) error {
-	var chave, serie sql.NullString
-	if p.Chave != "" {
-		chave = sql.NullString{String: p.Chave, Valid: true}
-	}
-	if p.Serie != "" {
-		serie = sql.NullString{String: p.Serie, Valid: true}
-	}
-	_, err := b.db.ExecContext(ctx, `
-		INSERT INTO postagens (canal, chave, texto, imagem, estado, motivo, em, msg_id, serie)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		canal, chave, p.Texto, p.Imagem, estado, motivo, time.Now().Unix(), msgID, serie)
-	return err
+	return b.gravarSemPrevia(ctx, regrasCanal.modo, canal, "", p, estado, motivo, msgID)
 }
 
-func (b *Banco) PostagemDaChave(ctx context.Context, canal, chave string) (string, time.Time, bool) {
-	if chave == "" {
-		return "", time.Time{}, false
-	}
-	var id string
-	var em int64
-	err := b.db.QueryRowContext(ctx, `
-		SELECT COALESCE(msg_id,''), em FROM postagens
-		 WHERE canal = ? AND chave = ? AND estado = 'postado' LIMIT 1`, canal, chave).Scan(&id, &em)
-	if err != nil {
-		return "", time.Time{}, false
-	}
-	return id, time.Unix(em, 0), true
-}
-
-// O espaço que a próxima mensagem precisa esperar depois da última que saiu:
-// curto só quando a última é do MESMO canal e da MESMA série, e a série não é
-// vazia. Banco antigo, sem a coluna preenchida, lê NULL e cai nos 60 s.
-func (b *Banco) espacoDevido(ctx context.Context, canal, serie string) (ultima time.Time, espaco time.Duration, ok bool, err error) {
-	var canalUltima string
-	var serieUltima sql.NullString
-	var em int64
-	err = b.db.QueryRowContext(ctx, `
-		SELECT canal, serie, em FROM postagens
-		 WHERE estado = 'postado' ORDER BY em DESC, id DESC LIMIT 1`).
-		Scan(&canalUltima, &serieUltima, &em)
-	if err == sql.ErrNoRows {
-		return time.Time{}, 0, false, nil
-	}
-	if err != nil {
-		return time.Time{}, 0, false, err
-	}
-	espaco = canalEspaco
-	if serie != "" && canalUltima == canal && serieUltima.Valid && serieUltima.String == serie {
-		espaco = canalEspacoSerie
-	}
-	return time.Unix(em, 0), espaco, true, nil
-}
-
-// As travas do modo canal: o espaço desde a última mensagem e, numa consulta
-// só, as contagens do que de fato saiu. Quem chama passa a série da mensagem
-// ("" quando não tem): ela só afasta o espaço de 60 s, nunca os tetos.
+// As travas do modo canal (cabe, em sem_previa.go, com as regras do canal).
 func (b *Banco) CabeNoCanal(ctx context.Context, canal, texto, serie string, agora time.Time) error {
-	var horaCanal, horaTotal, dia, repetida int
-	err := b.db.QueryRowContext(ctx, `
-		SELECT COALESCE(SUM(CASE WHEN canal = ? AND em >= ? THEN 1 ELSE 0 END), 0),
-		       COALESCE(SUM(CASE WHEN em >= ? THEN 1 ELSE 0 END), 0),
-		       COUNT(*),
-		       COALESCE(SUM(CASE WHEN canal = ? AND texto = ? AND texto <> '' AND em >= ? THEN 1 ELSE 0 END), 0)
-		  FROM postagens
-		 WHERE estado = 'postado' AND em >= ?`,
-		canal, agora.Add(-time.Hour).Unix(),
-		agora.Add(-time.Hour).Unix(),
-		canal, texto, agora.Add(-canalRepeteJanela).Unix(),
-		agora.Add(-24*time.Hour).Unix()).
-		Scan(&horaCanal, &horaTotal, &dia, &repetida)
-	if err != nil {
-		return err
-	}
-	ultima, espaco, houve, err := b.espacoDevido(ctx, canal, serie)
-	if err != nil {
-		return err
-	}
-	// O espaço conta desde a última mensagem que saiu, em qualquer canal. A
-	// recusa diz quantos segundos faltam, arredondados para cima ("espere N s"):
-	// é o que `canal serie` lê para esperar o bastante, sem adivinhar.
-	if d := agora.Sub(ultima); houve && d < espaco {
-		falta := int(math.Ceil((espaco - d).Seconds()))
-		if espaco == canalEspacoSerie {
-			return fmt.Errorf("espere %d s: dentro de uma série o modo canal deixa %s entre duas mensagens (canalEspacoSerie em canais.go)",
-				falta, espaco)
-		}
-		return fmt.Errorf("espere %d s: o modo canal deixa %s entre dois posts diferentes, ou entre duas postagens sem série (canalEspaco em canais.go)",
-			falta, espaco)
-	}
-	if repetida > 0 {
-		return fmt.Errorf("este mesmo texto já foi postado neste canal nas últimas %s", canalRepeteJanela)
-	}
-	if horaCanal >= canalHoraCanal {
-		return fmt.Errorf("já foram %d mensagens neste canal na última hora, que é o teto (canalHoraCanal em canais.go)", horaCanal)
-	}
-	if horaTotal >= canalHoraTotal {
-		return fmt.Errorf("já foram %d mensagens na última hora, somando os canais, que é o teto (canalHoraTotal)", horaTotal)
-	}
-	if dia >= canalDiaTotal {
-		return fmt.Errorf("já foram %d mensagens nas últimas 24 h, que é o teto (canalDiaTotal)", dia)
-	}
-	return nil
+	return b.cabe(ctx, &regrasCanal, canal, texto, serie, agora)
 }

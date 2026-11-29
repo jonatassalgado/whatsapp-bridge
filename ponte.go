@@ -61,7 +61,7 @@ type Elo struct {
 	previas map[string]previa
 }
 
-func AbrirElo(dir string, cli *whatsmeow.Client, b *Banco, comCanais bool) (*Elo, error) {
+func AbrirElo(dir string, cli *whatsmeow.Client, b *Banco, o opcoesServir) (*Elo, error) {
 	// Porta 0: o SO escolhe. Porta fixa vira superfície conhecida de quem
 	// chegar depois, e não ganha nada em troca.
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
@@ -75,16 +75,10 @@ func AbrirElo(dir string, cli *whatsmeow.Client, b *Banco, comCanais bool) (*Elo
 	e := &Elo{cli: cli, banco: b, dir: dir,
 		segredo: hex.EncodeToString(bruto), previas: map[string]previa{}}
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("/preparar", e.rota(e.preparar))
-	mux.HandleFunc("/enviar", e.rota(e.enviar))
-	mux.HandleFunc("/estado", e.rota(e.estado))
-	// O modo canal só ganha rotas quando o `serve` foi chamado com --canais:
-	// sem a rota, nenhum segredo vazado consegue postar.
-	if comCanais {
-		(&Canais{cli: cli, banco: b}).rotas(mux, e.rota)
-	}
-	e.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	sp := novoSemPrevia(cli, b)
+	sp.digitar = func(ctx context.Context, jid types.JID, texto string) { digitando(ctx, cli, jid, texto) }
+	eu := func() (types.JID, bool) { return jidProprio(cli.Store.ID) }
+	e.srv = &http.Server{Handler: e.rotas(o, cli, sp, eu), ReadHeaderTimeout: 5 * time.Second}
 
 	// O 0600 não faz o trabalho no Windows (a ACL vem do diretório). Quem
 	// separa o mcp do corretor de qualquer outro programa local é o segredo.
@@ -97,6 +91,24 @@ func AbrirElo(dir string, cli *whatsmeow.Client, b *Banco, comCanais bool) (*Elo
 	}
 	go e.srv.Serve(lis)
 	return e, nil
+}
+
+// As rotas do elo. Os modos sem prévia só ganham rota quando o `serve` foi
+// chamado com a flag deles (--canais, --destinos): sem a rota, nenhum segredo
+// vazado consegue mandar. Os dois modos dividem o MESMO motor (sp), e com ele a
+// trava de uma postagem por vez.
+func (e *Elo) rotas(o opcoesServir, cli *whatsmeow.Client, sp *SemPrevia, eu func() (types.JID, bool)) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/preparar", e.rota(e.preparar))
+	mux.HandleFunc("/enviar", e.rota(e.enviar))
+	mux.HandleFunc("/estado", e.rota(e.estado))
+	if o.canais {
+		(&Canais{cli: cli, sp: sp}).rotas(mux, e.rota)
+	}
+	if o.destinos {
+		(&Destinos{sp: sp, dir: e.dir, max: o.destinosMax, eu: eu}).rotas(mux, e.rota)
+	}
+	return mux
 }
 
 func (e *Elo) Fechar() {

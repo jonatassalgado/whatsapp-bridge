@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -17,8 +16,9 @@ const ajudaCanal = `canal · o modo canal (precisa do serve com --canais)
 
   canal listar                                  os canais que a conta segue ou administra
   canal criar "<nome>" [--descricao "<texto>"] [--foto <arquivo>]
-  canal postar <jid> [--texto "<texto>" | --texto-arquivo <arquivo>]
-                     [--imagem <arquivo>] [--chave <id único>] [--serie <id>]
+  canal postar <jid> [--texto "<texto>" | --texto-arquivo <arquivo> | --legenda "<texto>"]
+                     [--imagem <arquivo> | --video <arquivo.mp4>]
+                     [--chave <id único>] [--serie <id>]
   canal serie <jid> <arquivo.json> [--serie <id>]
 
   Só posta em canal que a própria conta administra. Uma --chave repetida
@@ -32,8 +32,9 @@ const ajudaCanal = `canal · o modo canal (precisa do serve com --canais)
   canal serie posta, uma por vez e na ordem, as mensagens de um arquivo:
     [{"texto": "*Quarta, 18 de novembro*"},
      {"texto": "Sexta tem cumbia", "imagem": "/caminho/cartaz.jpg"},
-     {"imagem": "/caminho/mapa.png"}]
-  Cada item tem texto, imagem ou os dois (a imagem leva o texto de legenda). A
+     {"video": "/caminho/convite.mp4"}]
+  Cada item tem texto, um anexo (imagem ou vídeo) ou os dois (o anexo leva o
+  texto de legenda). Vídeo é MP4 com H.264 e AAC, até 16 MB. A
   série leva o nome do arquivo sem a extensão, ou o --serie. O item n sai com a
   chave <série>-<nn>: rodar de novo pula o que já saiu e retoma no primeiro
   que não saiu, então não reordene itens de uma série começada. Uma linha de
@@ -48,7 +49,7 @@ func Canal(dir string, args []string) error {
 	// A série tem o relógio dela: espera entre itens e leva bem mais que os 2
 	// minutos de uma chamada só.
 	if args[0] == "serie" {
-		return canalSerie(dir, args[1:])
+		return serieDaLinha(dir, cliCanal, args[1:])
 	}
 	elo, err := AbrirEloCliente(dir)
 	if err != nil {
@@ -76,20 +77,11 @@ func Canal(dir string, args []string) error {
 		if len(args) < 2 {
 			return fmt.Errorf("canal postar <jid> --texto \"…\"")
 		}
-		op, err := opcoes(args[2:], "--texto", "--texto-arquivo", "--imagem", "--chave", "--serie")
+		p, err := pedidoDasOpcoes(cliCanal, args[1], args[2:])
 		if err != nil {
 			return err
 		}
-		texto := op["--texto"]
-		if f := op["--texto-arquivo"]; f != "" {
-			b, err := os.ReadFile(f)
-			if err != nil {
-				return err
-			}
-			texto = string(b)
-		}
-		rota = "/canal/postar"
-		corpo = pedidoPostar{Canal: args[1], Texto: texto, Imagem: absoluto(op["--imagem"]), Chave: op["--chave"], Serie: op["--serie"]}
+		rota, corpo = cliCanal.rota, p
 	default:
 		fmt.Println(ajudaCanal)
 		return fmt.Errorf("subcomando desconhecido: %q", args[0])
@@ -103,13 +95,7 @@ func Canal(dir string, args []string) error {
 	return nil
 }
 
-// Rota 404: o daemon está no ar, mas subiu sem --canais.
-func semModoCanal(err error) error {
-	if strings.Contains(err.Error(), "404") {
-		return fmt.Errorf("o daemon está no ar sem o modo canal: suba com `serve --canais`")
-	}
-	return err
-}
+func semModoCanal(err error) error { return cliCanal.semModo(err) }
 
 // O daemon pode rodar em outra pasta: o caminho do arquivo vai absoluto.
 func absoluto(p string) string {

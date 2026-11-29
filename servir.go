@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -23,8 +24,10 @@ import (
    no último sync — e o que passou enquanto ele estava fora NÃO volta. */
 
 type opcoesServir struct {
-	canais bool   // --canais: liga o modo canal (canais.go)
-	numero string // --numero <telefone>: pareia por código, sem QR
+	canais      bool   // --canais: liga o modo canal (canais.go)
+	destinos    bool   // --destinos: liga o modo destino (destinos.go)
+	destinosMax int    // --destinos-max <n>: o teto do registro (destinosPadrao sem a opção)
+	numero      string // --numero <telefone>: pareia por código, sem QR
 }
 
 func lerOpcoesServir(args []string) (opcoesServir, error) {
@@ -33,15 +36,36 @@ func lerOpcoesServir(args []string) (opcoesServir, error) {
 		switch a := args[i]; {
 		case a == "--canais":
 			o.canais = true
+		case a == "--destinos":
+			o.destinos = true
+		case a == "--destinos-max" && i+1 < len(args), strings.HasPrefix(a, "--destinos-max="):
+			v, tem := strings.CutPrefix(a, "--destinos-max=")
+			if !tem {
+				v = args[i+1]
+				i++
+			}
+			n, err := strconv.Atoi(v)
+			if err != nil || n == 0 {
+				return o, fmt.Errorf("--destinos-max precisa de um número de 1 a %d", destinosTeto)
+			}
+			o.destinosMax = n
 		case a == "--numero" && i+1 < len(args):
 			o.numero = args[i+1]
 			i++
 		case strings.HasPrefix(a, "--numero="):
 			o.numero = strings.TrimPrefix(a, "--numero=")
 		default:
-			return o, fmt.Errorf("opção desconhecida para serve: %q (use --canais e --numero <telefone>)", a)
+			return o, fmt.Errorf("opção desconhecida para serve: %q (use --canais, --destinos, --destinos-max <n> e --numero <telefone>)", a)
 		}
 	}
+	if o.destinosMax != 0 && !o.destinos {
+		return o, fmt.Errorf("--destinos-max só vale com --destinos")
+	}
+	n, err := tetoDeDestinos(o.destinosMax)
+	if err != nil {
+		return o, err
+	}
+	o.destinosMax = n
 	return o, nil
 }
 
@@ -229,7 +253,7 @@ func Servir(dir string, o opcoesServir) error {
 		fmt.Printf("· %d conversas ganharam nome da sua agenda\n", n)
 	}
 
-	elo, err := AbrirElo(dir, cli, banco, o.canais)
+	elo, err := AbrirElo(dir, cli, banco, o)
 	if err != nil {
 		return fmt.Errorf("elo: %w", err)
 	}
