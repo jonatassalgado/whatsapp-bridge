@@ -43,11 +43,15 @@ func (c *clienteFalso) SendMessage(_ context.Context, to types.JID, msg *waE2E.M
 }
 
 func (c *clienteFalso) Upload(context.Context, []byte, whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.subidas++
 	return whatsmeow.UploadResponse{URL: "https://mmg/x", DirectPath: "/x", MediaKey: []byte{1}, FileLength: 1}, nil
 }
 
 func (c *clienteFalso) UploadNewsletter(context.Context, []byte, whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.noCanal++
 	return whatsmeow.UploadResponse{URL: "https://mmg/n", DirectPath: "/n", Handle: "h", FileLength: 1}, nil
 }
@@ -61,12 +65,24 @@ const (
 func modoDestino(t *testing.T) (*Destinos, *clienteFalso) {
 	t.Helper()
 	cli := &clienteFalso{}
-	d := &Destinos{sp: novoSemPrevia(cli, bancoCanal(t)), dir: t.TempDir(), max: destinosPadrao,
+	dir := t.TempDir()
+	saida, err := pastaDeSaida(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &Destinos{sp: novoSemPrevia(cli, bancoCanal(t)), dir: dir, max: destinosPadrao, anexos: saida,
 		eu: func() (types.JID, bool) {
 			return jidProprio(&types.JID{User: numeroDaConta, Device: 7, Server: types.DefaultUserServer})
 		}}
+	// Um relógio que só anda quando o teste manda: o espaço entre posts não espera de verdade.
+	agora := time.Now()
+	d.sp.agora = func() time.Time { return agora }
+	andar = func(x time.Duration) { agora = agora.Add(x) }
 	return d, cli
 }
+
+// Anda o relógio do último modoDestino criado.
+var andar func(time.Duration)
 
 func pedirJSON(t *testing.T, h func(*http.Request) (any, error), corpo any) (map[string]any, error) {
 	t.Helper()
@@ -177,6 +193,10 @@ func TestDestinoNaoContatarGanha(t *testing.T) {
 	}
 	if _, err := pedirJSON(t, d.adicionar, pedidoDestino{Apelido: "outro", Numero: "5551977776666"}); err == nil {
 		t.Fatal("o registro aceitou quem está no nao-contatar")
+	}
+	// A outra forma do mesmo celular, sem o nono dígito, também é barrada.
+	if _, err := pedirJSON(t, d.adicionar, pedidoDestino{Apelido: "antigo", Numero: "555188887777"}); err == nil {
+		t.Fatal("o registro aceitou a forma sem o nono dígito de quem está no nao-contatar")
 	}
 	// O `eu` também: a lista vale para a própria conta.
 	registrar(t, d, "eu", "eu")
@@ -373,7 +393,8 @@ func TestDestinoDesligadoPorPadrao(t *testing.T) {
 	if o, err := lerOpcoesServir([]string{"--destinos"}); err != nil || o.destinosMax != destinosPadrao {
 		t.Fatalf("--destinos sem teto: %+v %v", o, err)
 	}
-	for _, args := range [][]string{{"--destinos-max", "3"}, {"--destinos", "--destinos-max", "50"}, {"--destinos", "--destinos-max", "x"}} {
+	for _, args := range [][]string{{"--destinos-max", "3"}, {"--destinos", "--destinos-max", "50"}, {"--destinos", "--destinos-max", "x"},
+		{"--destinos", "--destinos-max"}, {"--destinos-anexos", "/tmp/saida"}, {"--destinos", "--destinos-anexos"}} {
 		if _, err := lerOpcoesServir(args); err == nil {
 			t.Errorf("%v passou", args)
 		}
@@ -410,6 +431,13 @@ func eloDeTeste(t *testing.T, dir string, o opcoesServir) (*httptest.Server, *Ba
 	}
 	t.Cleanup(func() { b.Fechar() })
 	e := &Elo{banco: b, dir: dir, segredo: "segredo", previas: map[string]previa{}}
+	if o.destinos {
+		pasta, err := pastaDeSaida(dir, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		o.destinosAnexos = pasta
+	}
 	sp := novoSemPrevia(&clienteFalso{}, b)
 	eu := func() (types.JID, bool) {
 		return jidProprio(&types.JID{User: numeroDaConta, Server: types.DefaultUserServer})
@@ -444,5 +472,180 @@ func TestSerieDoDestino(t *testing.T) {
 	}
 	if _, err := parseSerie([]byte(`[{"documento": "/tmp/a.pdf", "texto": "o cardápio"}]`), &regrasDestino); err != nil {
 		t.Errorf("documento numa série de destino: %v", err)
+	}
+}
+
+// Guarda: a lista que existe e não se lê barra, em vez de deixar passar.
+func TestNaoContatarFalhaFechada(t *testing.T) {
+	quem := jid(t, numeroSocia+"@s.whatsapp.net")
+	dir := t.TempDir()
+	os.Mkdir(filepath.Join(dir, arquivoSilencio), 0o700) // existe, e não se lê como arquivo
+	if calou, motivo := pediuSilencioEm(dir, quem); !calou || !strings.Contains(motivo, "não consegui ler") {
+		t.Errorf("a lista ilegível deixou passar: %v %q", calou, motivo)
+	}
+	dir = t.TempDir()
+	os.WriteFile(filepath.Join(dir, arquivoSilencio), []byte(strings.Repeat("x", 2<<20)+"\n"+numeroSocia+"\n"), 0o600)
+	if calou, _ := pediuSilencioEm(dir, quem); !calou {
+		t.Error("uma linha gigante antes do número deixou o número passar")
+	}
+	for n, esperado := range map[string][]string{
+		"5551999998888": {"5551999998888", "555199998888"},
+		"555199998888":  {"555199998888", "5551999998888"},
+		"551133334444":  {"551133334444"}, // fixo: não tem nono dígito
+		"14155550100":   {"14155550100"},
+	} {
+		if v := variantesDoNumero(n); strings.Join(v, ",") != strings.Join(esperado, ",") {
+			t.Errorf("variantes de %s: %v", n, v)
+		}
+	}
+}
+
+// Guarda: trocar os destinos do registro não aumenta quem recebe — o teto vale
+// para as pessoas alcançadas em 24 h, e remover não apaga quem já recebeu.
+func TestDestinoRodizioNaoAumentaQuemRecebe(t *testing.T) {
+	d, cli := modoDestino(t)
+	d.max = 2
+	ctx := context.Background()
+	registrar(t, d, "a", "5551911110001")
+	registrar(t, d, "b", "5551911110002")
+	manda := func(apelido string) error {
+		andar(destinoEspaco + time.Second)
+		_, err := d.sp.postar(ctx, d, pedidoPostar{Destino: apelido, Texto: "peça " + apelido + fmt.Sprint(len(cli.para))})
+		return err
+	}
+	if err := manda("a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := manda("b"); err != nil {
+		t.Fatal(err)
+	}
+	pedirJSON(t, d.remover, pedidoDestino{Apelido: "a"})
+	registrar(t, d, "c", "5551911110003")
+	err := manda("c")
+	if err == nil || !strings.Contains(err.Error(), "pessoas diferentes") {
+		t.Fatalf("o terceiro, depois de tirar o primeiro, devia ser recusado: %v", err)
+	}
+	if err := manda("b"); err != nil {
+		t.Fatalf("quem já recebeu nas 24 h segue recebendo: %v", err)
+	}
+	andar(24 * time.Hour)
+	if err := manda("c"); err != nil {
+		t.Fatalf("passadas 24 h, o terceiro devia receber: %v", err)
+	}
+	if len(cli.para) != 4 {
+		t.Fatalf("%d envios, esperava 4", len(cli.para))
+	}
+}
+
+// Guarda: anexo do modo destino só sai da pasta de saída — nunca a sessão, nem
+// arquivo de fora, nem por link, nem oculto.
+func TestDestinoAnexoSoDaPastaDeSaida(t *testing.T) {
+	d, cli := modoDestino(t)
+	registrar(t, d, "eu", "eu")
+	png := []byte("\x89PNG\r\n\x1a\n0000")
+	dentro := filepath.Join(d.anexos, "story.png")
+	os.WriteFile(dentro, png, 0o600)
+	fora := filepath.Join(t.TempDir(), "fora.png")
+	os.WriteFile(fora, png, 0o600)
+	sessao := filepath.Join(d.dir, "sessao.db")
+	os.WriteFile(sessao, []byte("SQLite format 3\x00 as chaves"), 0o600)
+	link := filepath.Join(d.anexos, "atalho.pdf")
+	os.Symlink(sessao, link)
+	os.Mkdir(filepath.Join(d.anexos, ".escondida"), 0o700)
+	oculto := filepath.Join(d.anexos, ".escondida", "a.png")
+	os.WriteFile(oculto, png, 0o600)
+
+	for nome, p := range map[string]pedidoPostar{
+		"a sessão":         {Documento: sessao},
+		"um link para ela": {Documento: link},
+		"fora da pasta":    {Imagem: fora},
+		"pasta oculta":     {Imagem: oculto},
+		"caminho relativo": {Imagem: "saida/story.png"},
+	} {
+		p.Destino = "eu"
+		andar(destinoEspaco + time.Second)
+		if _, err := d.sp.postar(context.Background(), d, p); err == nil {
+			t.Errorf("%s: o anexo saiu", nome)
+		}
+	}
+	if cli.subidas != 0 || len(cli.para) != 0 {
+		t.Fatalf("algo subiu ou saiu: %d subidas, %d envios", cli.subidas, len(cli.para))
+	}
+	if _, err := d.sp.postar(context.Background(), d, pedidoPostar{Destino: "eu", Imagem: dentro}); err != nil {
+		t.Fatalf("a imagem da pasta de saída foi recusada: %v", err)
+	}
+	if cli.subidas != 1 || cli.msgs[0].GetImageMessage() == nil {
+		t.Fatalf("a imagem devia ter subido e saído: %d subidas", cli.subidas)
+	}
+
+	// A série confere a pasta antes do primeiro item: o item 2 de fora para tudo.
+	if err := anexosNaPasta([]itemSerie{{Imagem: dentro}, {Imagem: fora}}, d.anexos); err == nil || !strings.Contains(err.Error(), "item 2") {
+		t.Errorf("a série devia parar antes de mandar, no item 2: %v", err)
+	}
+	if err := anexosNaPasta([]itemSerie{{Imagem: dentro}, {Texto: "https://exemplo.com"}}, d.anexos); err != nil {
+		t.Errorf("a série de dentro da pasta: %v", err)
+	}
+
+	// A pasta de saída nunca contém o diretório da ponte.
+	if _, err := pastaDeSaida(d.dir, filepath.Dir(d.dir)); err == nil {
+		t.Error("uma pasta de saída acima do diretório da ponte passou")
+	}
+	if _, err := pastaDeSaida(d.dir, d.dir); err == nil {
+		t.Error("o próprio diretório da ponte passou como pasta de saída")
+	}
+}
+
+// Guarda: o registro guarda o número como o WhatsApp o conhece, recusa quem
+// não tem WhatsApp, e manda registrar o próprio número como `eu`.
+func TestDestinoNumeroComoOWhatsAppConhece(t *testing.T) {
+	d, _ := modoDestino(t)
+	d.consultar = func(_ context.Context, n string) (string, bool, error) {
+		switch n {
+		case "5551911112222":
+			return "555111112222", true, nil // conta antiga, sem o nono dígito
+		case "5551933334444":
+			return "", false, nil
+		}
+		return n, true, nil
+	}
+	res, err := pedirJSON(t, d.adicionar, pedidoDestino{Apelido: "antiga", Numero: "5551911112222"})
+	if err != nil || res["numero"] != "555111112222" || !strings.Contains(fmt.Sprint(res["aviso"]), "555111112222") {
+		t.Fatalf("o número devia ficar na forma do WhatsApp, com aviso: %v %v", res, err)
+	}
+	if _, err := pedirJSON(t, d.adicionar, pedidoDestino{Apelido: "outra", Numero: "5551911112222"}); err == nil {
+		t.Error("o mesmo celular, na outra forma, entrou duas vezes")
+	}
+	if _, err := pedirJSON(t, d.adicionar, pedidoDestino{Apelido: "ninguem", Numero: "5551933334444"}); err == nil {
+		t.Error("um número sem WhatsApp entrou")
+	}
+	if _, err := pedirJSON(t, d.adicionar, pedidoDestino{Apelido: "eu2", Numero: numeroDaConta}); err == nil ||
+		!strings.Contains(err.Error(), "`eu`") {
+		t.Errorf("o número da conta devia ser mandado para `eu`: %v", err)
+	}
+}
+
+// Guarda: os tetos somados dos destinos, por hora e por dia.
+func TestDestinoTetosSomados(t *testing.T) {
+	ctx := context.Background()
+	agora := time.Now()
+	b := bancoCanal(t)
+	for i := 0; i < destinoHoraTotal; i++ {
+		alvo := fmt.Sprintf("55519111%05d@s.whatsapp.net", i%5)
+		b.db.Exec(`INSERT INTO postagens (canal, texto, estado, em, msg_id, modo) VALUES (?, ?, 'postado', ?, 'x', 'destino')`,
+			alvo, fmt.Sprint(i), agora.Add(-time.Duration(3500-i*60)*time.Second).Unix())
+	}
+	err := b.cabe(ctx, &regrasDestino, "5551999990000@s.whatsapp.net", "nova", "", agora)
+	if err == nil || !strings.Contains(err.Error(), "destinoHoraTotal") {
+		t.Fatalf("esperava o teto somado da hora: %v", err)
+	}
+	b2 := bancoCanal(t)
+	for i := 0; i < destinoDiaTotal; i++ {
+		alvo := fmt.Sprintf("55519111%05d@s.whatsapp.net", i%5)
+		b2.db.Exec(`INSERT INTO postagens (canal, texto, estado, em, msg_id, modo) VALUES (?, ?, 'postado', ?, 'x', 'destino')`,
+			alvo, fmt.Sprint(i), agora.Add(-2*time.Hour-time.Duration(i)*8*time.Minute).Unix())
+	}
+	err = b2.cabe(ctx, &regrasDestino, "5551999990000@s.whatsapp.net", "nova", "", agora)
+	if err == nil || !strings.Contains(err.Error(), "destinoDiaTotal") {
+		t.Fatalf("esperava o teto somado do dia: %v", err)
 	}
 }

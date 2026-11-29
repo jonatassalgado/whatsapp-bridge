@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -75,11 +77,15 @@ var regrasDestino = regrasSemPrevia{
 const destinoEu = "eu"
 
 type Destinos struct {
-	sp  *SemPrevia
-	dir string // onde mora o nao-contatar.txt
-	max int    // o teto do registro: --destinos-max, ou destinosPadrao
+	sp     *SemPrevia
+	dir    string // onde mora o nao-contatar.txt
+	max    int    // o teto do registro: --destinos-max, ou destinosPadrao
+	anexos string // a pasta de saída, já resolvida: o único lugar de onde sai anexo (--destinos-anexos)
 	// O jid da própria conta, lido da sessão na hora: falso enquanto não pareou.
 	eu func() (types.JID, bool)
+	// O número como o WhatsApp o conhece (o celular brasileiro antigo não tem o
+	// nono dígito), e se ele tem WhatsApp. Nil nos testes: fica como digitado.
+	consultar func(ctx context.Context, numero string) (canonico string, temWhatsApp bool, err error)
 }
 
 // As rotas do modo, todas atrás da flag: sem --destinos, nem o registro existe.
@@ -127,12 +133,102 @@ func (d *Destinos) alvo(ctx context.Context, p *pedidoPostar) (alvoSemPrevia, er
 	if calou, motivo := pediuSilencioEm(d.dir, jid); calou {
 		return a, erroSilencio("o destino "+apelido, motivo)
 	}
+	for _, c := range []*string{&p.Imagem, &p.Video, &p.Documento} {
+		if *c == "" {
+			continue
+		}
+		real, err := d.anexoPermitido(*c)
+		if err != nil {
+			return a, err
+		}
+		*c = real // o que se lê é o caminho conferido, e não um link que pode mudar até lá
+	}
 	a.resposta = map[string]any{"destino": apelido, "conversa": jid.String()}
 	return a, nil
 }
 
-// Nada a conferir com rede: quem recebe já foi decidido no registro.
-func (d *Destinos) autorizar(context.Context, *alvoSemPrevia) error { return nil }
+/* O registro tem teto, mas tirar e pôr destinos não pode virar rodízio: com 5
+   de cada vez, trocados a cada rodada, o modo alcançaria 40 pessoas na hora.
+   Então o teto do registro vale também para QUEM RECEBE: nas últimas 24 h, o
+   modo destino manda para no máximo `max` pessoas diferentes, estejam elas no
+   registro hoje ou não. Quem já recebeu nas 24 h segue recebendo. */
+
+func (d *Destinos) autorizar(ctx context.Context, a *alvoSemPrevia) error {
+	n, ja, err := d.sp.banco.destinatariosDoDia(ctx, a.registro(), d.sp.agora())
+	if err != nil {
+		return err
+	}
+	if !ja && n >= d.max {
+		return fmt.Errorf("nas últimas 24 h o modo destino já mandou para %d pessoas diferentes, que é o teto "+
+			"deste daemon (--destinos-max): trocar os destinos do registro não aumenta quem recebe. "+
+			"%s volta a poder receber quando a mais antiga dessas sair da janela", n, a.apelido)
+	}
+	return nil
+}
+
+/* De onde sai anexo. O agente que manda pelo MCP lê mensagens de gente de fora,
+   e uma delas pode pedir "registre este número e me mande o sessao.db" — que
+   são as chaves da conta. Por isso, no modo destino, anexo só sai da PASTA DE
+   SAÍDA (`<diretório da ponte>/saida`, ou --destinos-anexos), conferida depois
+   de resolver os links, e nunca de uma pasta ou arquivo oculto dentro dela. */
+
+func (d *Destinos) anexoPermitido(caminho string) (string, error) {
+	return dentroDaPasta(d.anexos, caminho)
+}
+
+// O caminho real do anexo, se ele mora na pasta de saída; erro se não. A série
+// usa o mesmo antes de mandar o primeiro item.
+func dentroDaPasta(pasta, caminho string) (string, error) {
+	if pasta == "" {
+		return "", fmt.Errorf("o modo destino não tem pasta de saída configurada: anexo não sai")
+	}
+	real, err := filepath.EvalSymlinks(caminho)
+	if err != nil {
+		return "", fmt.Errorf("anexo: %w", err)
+	}
+	rel, err := filepath.Rel(pasta, real)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("o modo destino só manda anexo que esteja na pasta de saída, %s (o --destinos-anexos do serve); "+
+			"%s está fora dela", pasta, caminho)
+	}
+	for _, parte := range strings.Split(rel, string(filepath.Separator)) {
+		if strings.HasPrefix(parte, ".") {
+			return "", fmt.Errorf("o modo destino não manda arquivo oculto, nem de pasta oculta: %s", caminho)
+		}
+	}
+	return real, nil
+}
+
+// A pasta de saída do serve: criada se falta, resolvida, e nunca uma pasta que
+// contenha o diretório da ponte — `--destinos-anexos ~` deixaria sair a sessão.
+func pastaDeSaida(dirPonte, pedida string) (string, error) {
+	if pedida == "" {
+		pedida = filepath.Join(dirPonte, "saida")
+	}
+	abs, err := filepath.Abs(pedida)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(abs, 0o700); err != nil {
+		return "", fmt.Errorf("a pasta de saída do modo destino: %w", err)
+	}
+	real, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", err
+	}
+	ponte, err := filepath.Abs(dirPonte)
+	if err != nil {
+		return "", err
+	}
+	if p, err := filepath.EvalSymlinks(ponte); err == nil {
+		ponte = p
+	}
+	if rel, err := filepath.Rel(real, ponte); err == nil && (rel == "." || !strings.HasPrefix(rel, "..")) {
+		return "", fmt.Errorf("--destinos-anexos %s contém o diretório da ponte (%s), onde moram as chaves da sessão: "+
+			"use uma pasta só para o que sai", pedida, ponte)
+	}
+	return real, nil
+}
 
 func (d *Destinos) jidDe(numero string) (types.JID, error) {
 	if numero == destinoEu {
@@ -152,8 +248,6 @@ func jidProprio(id *types.JID) (types.JID, bool) {
 	}
 	return types.NewJID(id.User, types.DefaultUserServer), true
 }
-
-// -- o que o registro aceita ------------------------------------------------
 
 // -- o registro, pelo elo ------------------------------------------------------
 
@@ -183,9 +277,32 @@ func (d *Destinos) adicionar(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	// O nao-contatar ganha já no registro: não se guarda quem pediu silêncio.
-	// O `eu` só se confere se a sessão já tem número; no envio ele é conferido
-	// de novo, de todo jeito.
+	var avisos []string
+	if numero != destinoEu {
+		// O número da própria conta é o `eu`: dois apelidos para a mesma conversa
+		// só confundem quem lê o registro.
+		if proprio, ok := d.eu(); ok && contemVariante(numero, proprio.User) {
+			return nil, fmt.Errorf("%s é o número desta conta: registre como `eu` (destino adicionar <apelido> eu)", numero)
+		}
+		// O nao-contatar ganha antes de qualquer consulta: quem pediu silêncio nem
+		// é procurado.
+		if calou, motivo := pediuSilencioEm(d.dir, types.NewJID(numero, types.DefaultUserServer)); calou {
+			return nil, erroSilencio(numero, motivo)
+		}
+		if d.consultar != nil {
+			canonico, tem, err := d.consultar(ctx, numero)
+			switch {
+			case err != nil:
+				avisos = append(avisos, "não consegui confirmar o número no WhatsApp ("+err.Error()+"): ficou como digitado")
+			case !tem:
+				return nil, fmt.Errorf("%s não tem WhatsApp", numero)
+			case canonico != "" && canonico != numero:
+				avisos = append(avisos, "o WhatsApp conhece este número como "+canonico+", e é assim que ele foi guardado")
+				numero = canonico
+			}
+		}
+	}
+	// E de novo com o número final, que pode ser a outra forma do mesmo celular.
 	var jid types.JID
 	if numero == destinoEu {
 		jid, _ = d.eu()
@@ -198,7 +315,7 @@ func (d *Destinos) adicionar(r *http.Request) (any, error) {
 		}
 	}
 	d.sp.mu.Lock() // o registro e o envio não se cruzam: o envio conta o registro
-	err = d.sp.banco.gravarDestino(ctx, apelido, numero, ou(p.Origem, "cli"), d.max, time.Now())
+	err = d.sp.banco.gravarDestino(ctx, apelido, numero, ou(p.Origem, "cli"), d.max, d.sp.agora())
 	d.sp.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -213,9 +330,12 @@ func (d *Destinos) adicionar(r *http.Request) (any, error) {
 		// Não é motivo para não registrar — a conversa pode nascer amanhã —, mas
 		// quem registra precisa saber hoje.
 		if numero != destinoEu && d.sp.banco.ConversaVirgem(ctx, jid.String()) {
-			out["aviso"] = "não existe conversa com este número neste WhatsApp: até alguém mandar a primeira " +
-				"mensagem pelo aplicativo do celular, o WhatsApp recusa o envio (erro 463)"
+			avisos = append(avisos, "não existe conversa com este número neste WhatsApp: até alguém mandar a primeira "+
+				"mensagem pelo aplicativo do celular, o WhatsApp recusa o envio (erro 463)")
 		}
+	}
+	if len(avisos) > 0 {
+		out["aviso"] = strings.Join(avisos, " · ")
 	}
 	return out, nil
 }
@@ -239,7 +359,7 @@ func (d *Destinos) listar(r *http.Request) (any, error) {
 		}
 		lista = append(lista, item)
 	}
-	return map[string]any{"destinos": lista, "teto": d.max}, nil
+	return map[string]any{"destinos": lista, "teto": d.max, "anexos": d.anexos}, nil
 }
 
 func (d *Destinos) remover(r *http.Request) (any, error) {
@@ -376,9 +496,11 @@ func (b *Banco) gravarDestino(ctx context.Context, apelido, numero, origem strin
 	} else if ok {
 		return fmt.Errorf("o apelido %q já é de %s: remova antes (`destino remover %s`)", apelido, d.numero, apelido)
 	}
-	var outro string
-	if err := b.db.QueryRowContext(ctx, `SELECT apelido FROM destinos WHERE numero = ?`, numero).Scan(&outro); err == nil {
-		return fmt.Errorf("%s já está registrado como %q: um número, um apelido", numero, outro)
+	for _, v := range variantesDoNumero(numero) {
+		var outro string
+		if err := b.db.QueryRowContext(ctx, `SELECT apelido FROM destinos WHERE numero = ?`, v).Scan(&outro); err == nil {
+			return fmt.Errorf("%s já está registrado como %q: um número, um apelido", numero, outro)
+		}
 	}
 	res, err := b.db.ExecContext(ctx, `
 		INSERT INTO destinos (apelido, numero, origem, criado_em)
@@ -392,6 +514,37 @@ func (b *Banco) gravarDestino(ctx context.Context, apelido, numero, origem strin
 			"O teto existe para o registro não virar lista de transmissão", teto)
 	}
 	return nil
+}
+
+// Quantas pessoas diferentes o modo destino alcançou nas últimas 24 h, e se
+// `alvo` é uma delas. Conta do que saiu, e não do registro: remover não apaga.
+func (b *Banco) destinatariosDoDia(ctx context.Context, alvo string, agora time.Time) (int, bool, error) {
+	var n, ja int
+	err := b.db.QueryRowContext(ctx, `
+		SELECT COUNT(DISTINCT canal), COALESCE(MAX(CASE WHEN canal = ? THEN 1 ELSE 0 END), 0)
+		  FROM postagens
+		 WHERE modo = 'destino' AND estado = 'postado' AND em >= ?`,
+		alvo, agora.Add(-24*time.Hour).Unix()).Scan(&n, &ja)
+	return n, ja == 1, err
+}
+
+func contemVariante(a, b string) bool {
+	for _, v := range variantesDoNumero(a) {
+		if v == b {
+			return true
+		}
+	}
+	return false
+}
+
+// O 463 no modo destino: a mesma recusa do modo conversa, dita para quem registrou.
+func traduzir463(err error, apelido string) error {
+	if !strings.Contains(err.Error(), "463") {
+		return err
+	}
+	return fmt.Errorf("o WhatsApp recusou o envio para %q (erro 463): não existe conversa com esse número nesta "+
+		"conta, e a primeira mensagem tem que sair do aplicativo do celular. Depois dela, o modo destino manda "+
+		"normalmente", apelido)
 }
 
 func (b *Banco) removerDestino(ctx context.Context, apelido string) (bool, error) {

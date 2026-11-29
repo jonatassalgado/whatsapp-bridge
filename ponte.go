@@ -75,6 +75,15 @@ func AbrirElo(dir string, cli *whatsmeow.Client, b *Banco, o opcoesServir) (*Elo
 	e := &Elo{cli: cli, banco: b, dir: dir,
 		segredo: hex.EncodeToString(bruto), previas: map[string]previa{}}
 
+	if o.destinos {
+		pasta, err := pastaDeSaida(dir, o.destinosAnexos)
+		if err != nil {
+			lis.Close()
+			return nil, err
+		}
+		o.destinosAnexos = pasta
+		fmt.Printf("· modo destino ligado · até %d destinos · anexos só de %s\n", o.destinosMax, pasta)
+	}
 	sp := novoSemPrevia(cli, b)
 	sp.digitar = func(ctx context.Context, jid types.JID, texto string) { digitando(ctx, cli, jid, texto) }
 	eu := func() (types.JID, bool) { return jidProprio(cli.Store.ID) }
@@ -106,9 +115,40 @@ func (e *Elo) rotas(o opcoesServir, cli *whatsmeow.Client, sp *SemPrevia, eu fun
 		(&Canais{cli: cli, sp: sp}).rotas(mux, e.rota)
 	}
 	if o.destinos {
-		(&Destinos{sp: sp, dir: e.dir, max: o.destinosMax, eu: eu}).rotas(mux, e.rota)
+		d := &Destinos{sp: sp, dir: e.dir, max: o.destinosMax, anexos: o.destinosAnexos, eu: eu}
+		if cli != nil {
+			d.consultar = func(ctx context.Context, numero string) (string, bool, error) {
+				return numeroNoWhatsApp(ctx, cli, numero)
+			}
+		}
+		d.rotas(mux, e.rota)
 	}
 	return mux
+}
+
+// O número como o WhatsApp o conhece: o celular brasileiro antigo, sem o nono
+// dígito, responde pela forma dele.
+func numeroNoWhatsApp(ctx context.Context, cli *whatsmeow.Client, numero string) (string, bool, error) {
+	if !cli.IsConnected() || !cli.IsLoggedIn() {
+		return "", false, fmt.Errorf("a ponte não está conectada")
+	}
+	r, err := cli.IsOnWhatsApp(ctx, []string{"+" + numero})
+	if err != nil {
+		return "", false, err
+	}
+	if len(r) == 0 {
+		return "", false, fmt.Errorf("o WhatsApp não respondeu sobre o número")
+	}
+	if !r[0].IsIn {
+		return "", false, nil
+	}
+	switch {
+	case r[0].JID.Server == types.DefaultUserServer && r[0].JID.User != "":
+		return r[0].JID.User, true, nil
+	case r[0].PhoneNumber.User != "":
+		return r[0].PhoneNumber.User, true, nil
+	}
+	return numero, true, nil
 }
 
 func (e *Elo) Fechar() {

@@ -184,7 +184,7 @@ func canalDestino(s string) (types.JID, error) {
 // -- o banco ---------------------------------------------------------------
 
 func (b *Banco) GravarPostagem(ctx context.Context, canal string, p pedidoPostar, estado, motivo, msgID string) error {
-	return b.gravarSemPrevia(ctx, regrasCanal.modo, canal, "", p, estado, motivo, msgID)
+	return b.gravarSemPrevia(ctx, regrasCanal.modo, canal, "", p, estado, motivo, msgID, time.Now())
 }
 
 // As travas do modo canal (cabe, em sem_previa.go, com as regras do canal).

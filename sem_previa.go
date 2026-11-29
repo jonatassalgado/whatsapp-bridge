@@ -8,6 +8,8 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -178,6 +180,12 @@ func conferirPedido(p pedidoPostar, r *regrasSemPrevia) error {
 	if n := len([]rune(p.Texto)); n > textoSemPreviaMax {
 		return fmt.Errorf("texto com %d caracteres; o teto é %d", n, textoSemPreviaMax)
 	}
+	// O daemon roda em outra pasta: caminho relativo apontaria para o lugar errado.
+	for _, c := range []string{p.Imagem, p.Video, p.Documento} {
+		if c != "" && !filepath.IsAbs(c) {
+			return fmt.Errorf("o caminho do anexo precisa ser absoluto: %q", c)
+		}
+	}
 	return nil
 }
 
@@ -197,7 +205,7 @@ func (s *SemPrevia) postar(ctx context.Context, m modoSemPrevia, p pedidoPostar)
 
 	a, err := m.alvo(ctx, &p)
 	recusar := func(motivo string, err error) (map[string]any, error) {
-		s.banco.gravarSemPrevia(context.Background(), r.modo, a.registro(), a.apelido, p, "recusado", motivo, "")
+		s.banco.gravarSemPrevia(context.Background(), r.modo, a.registro(), a.apelido, p, "recusado", motivo, "", s.agora())
 		return nil, err
 	}
 	if err != nil {
@@ -231,21 +239,38 @@ func (s *SemPrevia) postar(ctx context.Context, m modoSemPrevia, p pedidoPostar)
 		return recusar(err.Error(), err)
 	}
 
-	msg, extra, err := s.montar(ctx, r, &a, p)
+	// O prazo vale para a subida do anexo e para o envio: um vídeo que não sobe
+	// não segura a vez dos outros para sempre.
+	env, cancela := context.WithTimeout(ctx, 90*time.Second)
+	defer cancela()
+	msg, extra, err := s.montar(env, r, &a, p)
 	if err != nil {
 		return recusar(err.Error(), err)
 	}
-	env, cancela := context.WithTimeout(ctx, 90*time.Second)
-	defer cancela()
 	if r.conversa && s.digitar != nil {
 		s.digitar(env, a.jid, p.Texto)
 	}
 	resp, err := s.cli.SendMessage(env, a.jid, msg, extra...)
 	if err != nil {
-		err = traduzirEnvio(err, a.nome)
+		if r.conversa {
+			err = traduzir463(err, a.apelido)
+		}
 		return recusar(err.Error(), fmt.Errorf("mandar para o %s: %w", r.modo, err))
 	}
-	s.banco.gravarSemPrevia(context.Background(), r.modo, a.registro(), a.apelido, p, "postado", "", resp.ID)
+	// Saiu: a linha PRECISA existir, porque é ela que os tetos e a --chave contam.
+	// Um banco ocupado ganha mais tentativas; se nem assim, o erro vai para o
+	// console do daemon, que é onde alguém vai olhar.
+	for tentativa := 0; ; tentativa++ {
+		err := s.banco.gravarSemPrevia(context.Background(), r.modo, a.registro(), a.apelido, p, "postado", "", resp.ID, s.agora())
+		if err == nil {
+			break
+		}
+		if tentativa == 4 {
+			fmt.Fprintf(os.Stderr, "!! %s %s: a mensagem %s SAIU, mas não ficou em postagens: %v\n", r.modo, a.registro(), resp.ID, err)
+			break
+		}
+		time.Sleep(time.Duration(tentativa+1) * 200 * time.Millisecond)
+	}
 	if r.conversa {
 		// Como no modo conversa: o que sai pela ponte entra em `mensagens` na
 		// hora, e não quando (ou se) o eco voltar. O nome fica "" para não trocar
@@ -289,11 +314,11 @@ func nulo(s string) sql.NullString {
 	return sql.NullString{String: s, Valid: s != ""}
 }
 
-func (b *Banco) gravarSemPrevia(ctx context.Context, modo, alvo, apelido string, p pedidoPostar, estado, motivo, msgID string) error {
+func (b *Banco) gravarSemPrevia(ctx context.Context, modo, alvo, apelido string, p pedidoPostar, estado, motivo, msgID string, em time.Time) error {
 	_, err := b.db.ExecContext(ctx, `
 		INSERT INTO postagens (canal, chave, texto, imagem, estado, motivo, em, msg_id, serie, modo, apelido, video, documento)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		alvo, nulo(p.Chave), p.Texto, p.Imagem, estado, motivo, time.Now().Unix(), msgID, nulo(p.Serie),
+		alvo, nulo(p.Chave), p.Texto, p.Imagem, estado, motivo, em.Unix(), msgID, nulo(p.Serie),
 		modo, nulo(apelido), nulo(p.Video), nulo(p.Documento))
 	return err
 }

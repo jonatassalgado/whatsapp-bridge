@@ -163,6 +163,20 @@ func lerSerie(caminho string, r *regrasSemPrevia) ([]itemSerie, error) {
 	return itens, nil
 }
 
+func anexosNaPasta(itens []itemSerie, pasta string) error {
+	for i, it := range itens {
+		for _, c := range []string{it.Imagem, it.Video, it.Documento} {
+			if c == "" {
+				continue
+			}
+			if _, err := dentroDaPasta(pasta, c); err != nil {
+				return fmt.Errorf("item %d: %w", i+1, err)
+			}
+		}
+	}
+	return nil
+}
+
 // O nome do arquivo, sem a extensão: `quarta-18.json` é a série `quarta-18`.
 func serieDoArquivo(caminho string) string {
 	base := filepath.Base(caminho)
@@ -288,6 +302,19 @@ func serieDaLinha(dir string, m modoCLI, args []string) error {
 	elo, err := AbrirEloCliente(dir)
 	if err != nil {
 		return err
+	}
+	// No modo destino, anexo só sai da pasta de saída do daemon: confere todos
+	// antes do primeiro item, como os outros erros do arquivo.
+	if m.nome == "destino" {
+		ctx, cancela := context.WithTimeout(context.Background(), 30*time.Second)
+		res, err := elo.pedir(ctx, "/destino/listar", map[string]any{})
+		cancela()
+		if err != nil {
+			return m.semModo(err)
+		}
+		if err := anexosNaPasta(itens, campo(res, "anexos")); err != nil {
+			return err
+		}
 	}
 	return postarSerie(context.Background(), elo, m, args[0], serie, itens, os.Stdout, os.Stderr, time.Sleep)
 }

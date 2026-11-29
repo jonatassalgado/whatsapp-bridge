@@ -107,7 +107,8 @@ func main() {
                  --numero <telefone> pareia por código, sem QR
                  --canais liga o modo canal (postagem sem prévia, só em canal da conta)
                  --destinos liga o modo destino (envio sem prévia, só para destinos registrados);
-                 --destinos-max <n> muda o teto do registro (5; até 20)
+                 --destinos-max <n> muda o teto do registro (5; até 20);
+                 --destinos-anexos <pasta> é de onde sai anexo (saida/ aqui)
   canal          lista, cria e posta em canais, e posta uma série (precisa do serve --canais)
   destino        registra, lista e remove destinos, e manda para um deles (precisa do serve --destinos)
   enviar-destino o mesmo que destino enviar

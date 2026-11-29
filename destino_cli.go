@@ -26,9 +26,13 @@ const ajudaDestino = `destino · destinos confiáveis (precisa do serve com --de
 
   Manda SEM PRÉVIA, e só para um apelido do registro: número solto é recusado.
   "eu" é a conversa da própria conta consigo mesma («Mensagem para mim»). O
-  registro tem teto (5, ou o --destinos-max do serve, até 20), e quem está no
-  nao-contatar não entra nem recebe. Uma --chave repetida devolve o envio que
-  já saiu, sem mandar de novo.
+  registro tem teto (5, ou o --destinos-max do serve, até 20), que vale também
+  para as pessoas diferentes alcançadas em 24 h, e quem está no nao-contatar não
+  entra nem recebe. Uma --chave repetida devolve o envio que já saiu, sem
+  mandar de novo.
+
+  Anexo só sai da pasta de saída do serve: saida/ no diretório da ponte, ou a
+  do --destinos-anexos.
 
   Tetos (contados do banco): 60 s entre dois posts, 3 s entre duas mensagens da
   mesma série, 20 mensagens por destino por hora e 60 em 24 h, 40 por hora e
