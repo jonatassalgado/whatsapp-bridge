@@ -3,7 +3,9 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,18 +48,29 @@ func soDigitos(s string) string {
 	return b.String()
 }
 
-func (e *Elo) pediuSilencio(jid types.JID) (bool, string) {
-	f, err := os.Open(filepath.Join(e.dir, arquivoSilencio))
-	if err != nil {
+func (e *Elo) pediuSilencio(jid types.JID) (bool, string) { return pediuSilencioEm(e.dir, jid) }
+
+// A mesma lista vale para todo modo que fala com pessoa: o conversa e o destino.
+//
+// Ela FALHA FECHADA: a lista que existe e não se consegue ler (permissão, linha
+// gigante, disco) barra o envio, com o motivo. Deixar passar seria tratar "não
+// sei" como "pode", e a lista existe justamente para o "não".
+func pediuSilencioEm(dir string, jid types.JID) (bool, string) {
+	f, err := os.Open(filepath.Join(dir, arquivoSilencio))
+	if errors.Is(err, fs.ErrNotExist) {
 		return false, "" // não existir é o caso comum, e não é erro
+	}
+	if err != nil {
+		return true, "não consegui ler " + arquivoSilencio + ": " + err.Error()
 	}
 	defer f.Close()
 
-	alvo := soDigitos(jid.User)
-	if alvo == "" {
+	alvos := variantesDoNumero(soDigitos(jid.User))
+	if len(alvos) == 0 {
 		return false, ""
 	}
 	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
 	for sc.Scan() {
 		linha := strings.TrimSpace(sc.Text())
 		if linha == "" || strings.HasPrefix(linha, "#") {
@@ -70,11 +83,41 @@ func (e *Elo) pediuSilencio(jid types.JID) (bool, string) {
 		if i := strings.IndexAny(linha, "·|#,;\t"); i >= 0 {
 			campo, motivo = linha[:i], strings.TrimSpace(strings.Trim(linha[i:], "·|#,;\t "))
 		}
-		if n := soDigitos(campo); n != "" && (n == alvo || strings.HasSuffix(alvo, n) || strings.HasSuffix(n, alvo)) {
-			return true, motivo
+		n := soDigitos(campo)
+		if n == "" {
+			continue
+		}
+		for _, alvo := range alvos {
+			if n == alvo || strings.HasSuffix(alvo, n) || strings.HasSuffix(n, alvo) {
+				return true, motivo
+			}
 		}
 	}
+	if err := sc.Err(); err != nil {
+		return true, "não consegui ler " + arquivoSilencio + " inteiro: " + err.Error()
+	}
 	return false, ""
+}
+
+// O mesmo celular brasileiro tem duas formas: com o nono dígito (55 51 9
+// 9999-8888) e sem ele (55 51 9999-8888), e o WhatsApp de muita conta antiga
+// usa a segunda. Um bloqueio que só pega uma das formas não é bloqueio.
+func variantesDoNumero(n string) []string {
+	if n == "" {
+		return nil
+	}
+	out := []string{n}
+	if !strings.HasPrefix(n, "55") || len(n) < 12 {
+		return out // o 55 sozinho, ou curto demais, não tem as duas formas
+	}
+	resto := n[4:] // depois do 55 e do DDD
+	switch {
+	case len(n) == 13 && resto[0] == '9':
+		out = append(out, n[:4]+resto[1:])
+	case len(n) == 12 && resto[0] >= '6':
+		out = append(out, n[:4]+"9"+resto)
+	}
+	return out
 }
 
 /* E o comando que escreve nela, porque o contrato do pack chama os dois lugares

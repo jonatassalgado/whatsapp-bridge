@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -350,7 +351,7 @@ func TestParseSerie(t *testing.T) {
 		{"texto": "*Quarta, 18 de novembro*"},
 		{"texto": "  Sexta tem cumbia  ", "imagem": "/tmp/cartaz.jpg"},
 		{"imagem": "/tmp/mapa.png"}
-	]`))
+	]`), &regrasCanal)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,14 +372,14 @@ func TestParseSerie(t *testing.T) {
 		"campo desconhecido": `[{"texto": "a", "imagen": "/tmp/a.jpg"}]`,
 		"não é lista":        `{"texto": "a"}`,
 		"lixo depois":        `[{"texto": "a"}] []`,
-		"texto enorme":       `[{"texto": "` + strings.Repeat("a", canalTextoMax+1) + `"}]`,
+		"texto enorme":       `[{"texto": "` + strings.Repeat("a", textoSemPreviaMax+1) + `"}]`,
 		"não é JSON":         `quarta, sexta`,
 	} {
-		if _, err := parseSerie([]byte(json)); err == nil {
+		if _, err := parseSerie([]byte(json), &regrasCanal); err == nil {
 			t.Errorf("%s: a série passou", nome)
 		}
 	}
-	if _, err := parseSerie([]byte(`[{"texto": "a"}, {}]`)); err == nil || !strings.Contains(err.Error(), "item 2") {
+	if _, err := parseSerie([]byte(`[{"texto": "a"}, {}]`), &regrasCanal); err == nil || !strings.Contains(err.Error(), "item 2") {
 		t.Errorf("o erro devia nomear o item 2: %v", err)
 	}
 }
@@ -408,30 +409,38 @@ func TestLerSerieConfereAsImagens(t *testing.T) {
 		os.WriteFile(f, []byte(corpo), 0o600)
 		return f
 	}
-	itens, err := lerSerie(escreve(`[{"texto": "a"}, {"imagem": "` + png + `"}]`))
+	itens, err := lerSerie(escreve(`[{"texto": "a"}, {"imagem": `+jsonDe(png)+`}]`), &regrasCanal)
 	if err != nil || len(itens) != 2 || itens[1].Imagem != png {
 		t.Fatalf("série válida: %+v %v", itens, err)
 	}
-	_, err = lerSerie(escreve(`[{"texto": "a"}, {"imagem": "` + filepath.Join(dir, "falta.png") + `"}]`))
+	_, err = lerSerie(escreve(`[{"texto": "a"}, {"imagem": `+jsonDe(filepath.Join(dir, "falta.png"))+`}]`), &regrasCanal)
 	if err == nil || !strings.Contains(err.Error(), "item 2") {
 		t.Fatalf("imagem que não existe devia parar antes de postar, nomeando o item 2: %v", err)
 	}
-	if _, err := lerSerie(filepath.Join(dir, "nao-existe.json")); err == nil {
+	if _, err := lerSerie(filepath.Join(dir, "nao-existe.json"), &regrasCanal); err == nil {
 		t.Fatal("arquivo que não existe passou")
 	}
 }
 
+// O caminho como string JSON: no Windows ele tem \, que no JSON é escape.
+func jsonDe(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
 // O daemon de mentira do teste: responde item a item, como o `canal postar` responderia.
 type daemonFalso struct {
+	rotas   []string
 	pedidos []pedidoPostar
 	resp    func(n int, p pedidoPostar) (map[string]any, error)
 }
 
 func (d *daemonFalso) pedir(_ context.Context, rota string, corpo any) (map[string]any, error) {
-	if rota != "/canal/postar" {
+	if rota != "/canal/postar" && rota != "/destino/enviar" {
 		return nil, fmt.Errorf("rota inesperada %s", rota)
 	}
 	p := corpo.(pedidoPostar)
+	d.rotas = append(d.rotas, rota)
 	d.pedidos = append(d.pedidos, p)
 	return d.resp(len(d.pedidos), p)
 }
@@ -447,7 +456,7 @@ func TestPostarSerieNaOrdem(t *testing.T) {
 	d := &daemonFalso{resp: func(_ int, p pedidoPostar) (map[string]any, error) { return postado(p), nil }}
 	var esperas []time.Duration
 	var saida, aviso bytes.Buffer
-	err := postarSerie(context.Background(), d, cumbia, "quarta-18", itens, &saida, &aviso,
+	err := postarSerie(context.Background(), d, cliCanal, cumbia, "quarta-18", itens, &saida, &aviso,
 		func(x time.Duration) { esperas = append(esperas, x) })
 	if err != nil {
 		t.Fatal(err)
@@ -482,7 +491,7 @@ func TestPostarSerieRetomaDoPrimeiroQueNaoSaiu(t *testing.T) {
 	}}
 	var esperas []time.Duration
 	var saida bytes.Buffer
-	err := postarSerie(context.Background(), d, cumbia, "s", itens, &saida, &bytes.Buffer{},
+	err := postarSerie(context.Background(), d, cliCanal, cumbia, "s", itens, &saida, &bytes.Buffer{},
 		func(x time.Duration) { esperas = append(esperas, x) })
 	if err != nil {
 		t.Fatal(err)
@@ -506,7 +515,7 @@ func TestPostarSerieEsperaEATentaDeNovo(t *testing.T) {
 	}}
 	var esperas []time.Duration
 	var aviso bytes.Buffer
-	err := postarSerie(context.Background(), d, cumbia, "s", itens, &bytes.Buffer{}, &aviso,
+	err := postarSerie(context.Background(), d, cliCanal, cumbia, "s", itens, &bytes.Buffer{}, &aviso,
 		func(x time.Duration) { esperas = append(esperas, x) })
 	if err != nil {
 		t.Fatalf("três esperas deviam bastar: %v", err)
@@ -537,7 +546,7 @@ func TestPostarSerieParaNaRecusa(t *testing.T) {
 			return postado(p), nil
 		}}
 		var saida bytes.Buffer
-		err := postarSerie(context.Background(), d, cumbia, "s", itens, &saida, &bytes.Buffer{}, func(time.Duration) {})
+		err := postarSerie(context.Background(), d, cliCanal, cumbia, "s", itens, &saida, &bytes.Buffer{}, func(time.Duration) {})
 		if err == nil || !strings.Contains(err.Error(), "item 2 de 3") || !strings.Contains(err.Error(), "neste canal") {
 			t.Fatalf("o erro devia dizer o item 2 e o porquê: %v", err)
 		}
@@ -553,7 +562,7 @@ func TestPostarSerieParaNaRecusa(t *testing.T) {
 			return nil, errors.New("espere 5 s: o modo canal deixa 1m0s entre dois posts diferentes")
 		}}
 		var esperas []time.Duration
-		err := postarSerie(context.Background(), d, cumbia, "s", itens, &bytes.Buffer{}, &bytes.Buffer{},
+		err := postarSerie(context.Background(), d, cliCanal, cumbia, "s", itens, &bytes.Buffer{}, &bytes.Buffer{},
 			func(x time.Duration) { esperas = append(esperas, x) })
 		if err == nil || !strings.Contains(err.Error(), "item 1 de 3") {
 			t.Fatalf("esperava desistir no item 1: %v", err)

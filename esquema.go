@@ -114,6 +114,23 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_postagens_chave ON postagens(canal, chave)
 	{4, "série da postagem em canal", `
 ALTER TABLE postagens ADD COLUMN serie TEXT;
 `},
+	// Os destinos confiáveis (destinos.go): o registro, com quem pediu cada
+	// um (cli ou mcp), e, em `postagens`, o modo de cada linha, o apelido e os anexos
+	// novos. As colunas são nulas e sem default, como a da série: o binário da
+	// 0.3, que grava sem elas, segue gravando, e a linha dele lê modo NULL, que
+	// é "canal" — o único modo que ele conhece.
+	{5, "destinos confiáveis, vídeo e documento", `
+CREATE TABLE IF NOT EXISTS destinos (
+  apelido    TEXT PRIMARY KEY,
+  numero     TEXT NOT NULL UNIQUE,
+  origem     TEXT,
+  criado_em  INTEGER NOT NULL
+);
+ALTER TABLE postagens ADD COLUMN modo TEXT;
+ALTER TABLE postagens ADD COLUMN apelido TEXT;
+ALTER TABLE postagens ADD COLUMN video TEXT;
+ALTER TABLE postagens ADD COLUMN documento TEXT;
+`},
 }
 
 // Devolve a versão em que o banco ficou.

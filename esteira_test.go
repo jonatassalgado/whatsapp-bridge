@@ -379,6 +379,9 @@ func naoExisteArquivo(t *testing.T, caminho string) {
 
 func TestEsteiraComWorkersAcordaEBaixaSozinha(t *testing.T) {
 	c := novoCenario(t, func(cfg *configEsteira) { cfg.baixadores = 2; cfg.intervalo = time.Hour })
+	// Os workers usam o relógio de verdade; a mensagem que chega também, senão
+	// ela nasce no dia fixo do cenário e, passada a janela de dias, vira "antigo".
+	c.rel.t = time.Now()
 	c.e.agora = time.Now
 	c.g.agora = time.Now
 	c.wa.conteudo["/v/calhas"] = []byte("OggS")

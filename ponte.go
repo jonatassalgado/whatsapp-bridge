@@ -61,7 +61,7 @@ type Elo struct {
 	previas map[string]previa
 }
 
-func AbrirElo(dir string, cli *whatsmeow.Client, b *Banco, comCanais bool) (*Elo, error) {
+func AbrirElo(dir string, cli *whatsmeow.Client, b *Banco, o opcoesServir) (*Elo, error) {
 	// Porta 0: o SO escolhe. Porta fixa vira superfície conhecida de quem
 	// chegar depois, e não ganha nada em troca.
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
@@ -75,16 +75,19 @@ func AbrirElo(dir string, cli *whatsmeow.Client, b *Banco, comCanais bool) (*Elo
 	e := &Elo{cli: cli, banco: b, dir: dir,
 		segredo: hex.EncodeToString(bruto), previas: map[string]previa{}}
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("/preparar", e.rota(e.preparar))
-	mux.HandleFunc("/enviar", e.rota(e.enviar))
-	mux.HandleFunc("/estado", e.rota(e.estado))
-	// O modo canal só ganha rotas quando o `serve` foi chamado com --canais:
-	// sem a rota, nenhum segredo vazado consegue postar.
-	if comCanais {
-		(&Canais{cli: cli, banco: b}).rotas(mux, e.rota)
+	if o.destinos {
+		pasta, err := pastaDeSaida(dir, o.destinosAnexos)
+		if err != nil {
+			lis.Close()
+			return nil, err
+		}
+		o.destinosAnexos = pasta
+		fmt.Printf("· modo destino ligado · até %d destinos · anexos só de %s\n", o.destinosMax, pasta)
 	}
-	e.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	sp := novoSemPrevia(cli, b)
+	sp.digitar = func(ctx context.Context, jid types.JID, texto string) { digitando(ctx, cli, jid, texto) }
+	eu := func() (types.JID, bool) { return jidProprio(cli.Store.ID) }
+	e.srv = &http.Server{Handler: e.rotas(o, cli, sp, eu), ReadHeaderTimeout: 5 * time.Second}
 
 	// O 0600 não faz o trabalho no Windows (a ACL vem do diretório). Quem
 	// separa o mcp do corretor de qualquer outro programa local é o segredo.
@@ -97,6 +100,55 @@ func AbrirElo(dir string, cli *whatsmeow.Client, b *Banco, comCanais bool) (*Elo
 	}
 	go e.srv.Serve(lis)
 	return e, nil
+}
+
+// As rotas do elo. Os modos sem prévia só ganham rota quando o `serve` foi
+// chamado com a flag deles (--canais, --destinos): sem a rota, nenhum segredo
+// vazado consegue mandar. Os dois modos dividem o MESMO motor (sp), e com ele a
+// trava de uma postagem por vez.
+func (e *Elo) rotas(o opcoesServir, cli *whatsmeow.Client, sp *SemPrevia, eu func() (types.JID, bool)) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/preparar", e.rota(e.preparar))
+	mux.HandleFunc("/enviar", e.rota(e.enviar))
+	mux.HandleFunc("/estado", e.rota(e.estado))
+	if o.canais {
+		(&Canais{cli: cli, sp: sp}).rotas(mux, e.rota)
+	}
+	if o.destinos {
+		d := &Destinos{sp: sp, dir: e.dir, max: o.destinosMax, anexos: o.destinosAnexos, eu: eu}
+		if cli != nil {
+			d.consultar = func(ctx context.Context, numero string) (string, bool, error) {
+				return numeroNoWhatsApp(ctx, cli, numero)
+			}
+		}
+		d.rotas(mux, e.rota)
+	}
+	return mux
+}
+
+// O número como o WhatsApp o conhece: o celular brasileiro antigo, sem o nono
+// dígito, responde pela forma dele.
+func numeroNoWhatsApp(ctx context.Context, cli *whatsmeow.Client, numero string) (string, bool, error) {
+	if !cli.IsConnected() || !cli.IsLoggedIn() {
+		return "", false, fmt.Errorf("a ponte não está conectada")
+	}
+	r, err := cli.IsOnWhatsApp(ctx, []string{"+" + numero})
+	if err != nil {
+		return "", false, err
+	}
+	if len(r) == 0 {
+		return "", false, fmt.Errorf("o WhatsApp não respondeu sobre o número")
+	}
+	if !r[0].IsIn {
+		return "", false, nil
+	}
+	switch {
+	case r[0].JID.Server == types.DefaultUserServer && r[0].JID.User != "":
+		return r[0].JID.User, true, nil
+	case r[0].PhoneNumber.User != "":
+		return r[0].PhoneNumber.User, true, nil
+	}
+	return numero, true, nil
 }
 
 func (e *Elo) Fechar() {
