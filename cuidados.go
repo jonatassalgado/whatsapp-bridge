@@ -107,8 +107,8 @@ func variantesDoNumero(n string) []string {
 		return nil
 	}
 	out := []string{n}
-	if !strings.HasPrefix(n, "55") {
-		return out
+	if !strings.HasPrefix(n, "55") || len(n) < 12 {
+		return out // o 55 sozinho, ou curto demais, não tem as duas formas
 	}
 	resto := n[4:] // depois do 55 e do DDD
 	switch {

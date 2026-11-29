@@ -493,6 +493,9 @@ func TestNaoContatarFalhaFechada(t *testing.T) {
 		"555199998888":  {"555199998888", "5551999998888"},
 		"551133334444":  {"551133334444"}, // fixo: não tem nono dígito
 		"14155550100":   {"14155550100"},
+		"55":            {"55"}, // curto demais: sem as duas formas, e sem pânico
+		"551":           {"551"},
+		"5551":          {"5551"},
 	} {
 		if v := variantesDoNumero(n); strings.Join(v, ",") != strings.Join(esperado, ",") {
 			t.Errorf("variantes de %s: %v", n, v)
@@ -576,6 +579,14 @@ func TestDestinoAnexoSoDaPastaDeSaida(t *testing.T) {
 	}
 	if cli.subidas != 1 || cli.msgs[0].GetImageMessage() == nil {
 		t.Fatalf("a imagem devia ter subido e saído: %d subidas", cli.subidas)
+	}
+
+	// Um arquivo trocado entre a conferência e a leitura não é lido.
+	if _, err := lerArquivo("imagem", dentro, imagemMax, t.TempDir()); err == nil {
+		t.Error("um arquivo que não mora na pasta foi lido")
+	}
+	if _, err := lerArquivo("imagem", dentro, imagemMax, d.anexos); err != nil {
+		t.Errorf("o arquivo da pasta devia ser lido: %v", err)
 	}
 
 	// A série confere a pasta antes do primeiro item: o item 2 de fora para tudo.

@@ -156,7 +156,7 @@ func lerSerie(caminho string, r *regrasSemPrevia) ([]itemSerie, error) {
 		// O daemon pode rodar em outra pasta: os caminhos vão absolutos.
 		itens[i].Imagem, itens[i].Video, itens[i].Documento =
 			absoluto(itens[i].Imagem), absoluto(itens[i].Video), absoluto(itens[i].Documento)
-		if _, err := anexoDoPedido(itens[i].pedido(pedidoPostar{})); err != nil {
+		if _, err := anexoDoPedido(itens[i].pedido(pedidoPostar{}), ""); err != nil {
 			return nil, fmt.Errorf("item %d: %w", i+1, err)
 		}
 	}

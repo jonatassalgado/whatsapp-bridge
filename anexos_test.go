@@ -128,23 +128,23 @@ func TestLerAnexo(t *testing.T) {
 	video := escreve("v.mp4", mp4("isom", videoH264, somAAC))
 	pdf := escreve("cardapio.pdf", []byte("%PDF-1.4 ..."))
 
-	if a, err := lerAnexo("imagem", png); err != nil || a.tipoMidia() != whatsmeow.MediaImage {
+	if a, err := lerAnexo("imagem", png, ""); err != nil || a.tipoMidia() != whatsmeow.MediaImage {
 		t.Fatalf("imagem: %+v %v", a, err)
 	}
-	if a, err := lerAnexo("video", video); err != nil || a.mime != "video/mp4" || a.tipoMidia() != whatsmeow.MediaVideo {
+	if a, err := lerAnexo("video", video, ""); err != nil || a.mime != "video/mp4" || a.tipoMidia() != whatsmeow.MediaVideo {
 		t.Fatalf("vídeo: %+v %v", a, err)
 	}
-	a, err := lerAnexo("documento", pdf)
+	a, err := lerAnexo("documento", pdf, "")
 	if err != nil || a.nome != "cardapio.pdf" || a.mime != "application/pdf" {
 		t.Fatalf("documento: %+v %v", a, err)
 	}
-	if _, err := lerAnexo("video", png); err == nil {
+	if _, err := lerAnexo("video", png, ""); err == nil {
 		t.Error("PNG passou como vídeo")
 	}
-	if _, err := lerAnexo("imagem", escreve("vazio.jpg", nil)); err == nil {
+	if _, err := lerAnexo("imagem", escreve("vazio.jpg", nil), ""); err == nil {
 		t.Error("arquivo vazio passou")
 	}
-	if _, err := lerAnexo("documento", dir); err == nil {
+	if _, err := lerAnexo("documento", dir, ""); err == nil {
 		t.Error("pasta passou como documento")
 	}
 }

@@ -143,6 +143,7 @@ func (d *Destinos) alvo(ctx context.Context, p *pedidoPostar) (alvoSemPrevia, er
 		}
 		*c = real // o que se lê é o caminho conferido, e não um link que pode mudar até lá
 	}
+	a.pasta = d.anexos
 	a.resposta = map[string]any{"destino": apelido, "conversa": jid.String()}
 	return a, nil
 }

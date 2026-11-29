@@ -77,6 +77,7 @@ type alvoSemPrevia struct {
 	nome     string         // o nome do canal, ou o apelido do destino
 	apelido  string         // só o modo destino: vai para a coluna `apelido`
 	canal    bool           // canal não é cifrado: a mídia sobe sem chave, por upload próprio
+	pasta    string         // de onde o anexo pode sair; "" em qualquer lugar (o modo canal)
 	resposta map[string]any // o que o modo põe na resposta, além de id e em
 }
 
@@ -286,7 +287,7 @@ func (s *SemPrevia) postar(ctx context.Context, m modoSemPrevia, p pedidoPostar)
 func (s *SemPrevia) montar(ctx context.Context, r *regrasSemPrevia, a *alvoSemPrevia, p pedidoPostar) (
 	*waE2E.Message, []whatsmeow.SendRequestExtra, error) {
 
-	an, err := anexoDoPedido(p)
+	an, err := anexoDoPedido(p, a.pasta)
 	if err != nil || an == nil {
 		if err == nil {
 			return mensagemDeTexto(p.Texto), nil, nil

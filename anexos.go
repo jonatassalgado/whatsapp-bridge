@@ -66,29 +66,33 @@ func (a *anexoSaida) oQue() string {
 	return "a imagem"
 }
 
-// O anexo do pedido, lido do disco; nil quando o pedido é só texto.
-func anexoDoPedido(p pedidoPostar) (*anexoSaida, error) {
+// O anexo do pedido, lido do disco; nil quando o pedido é só texto. Com
+// `pasta`, o arquivo aberto tem de ser o mesmo que mora nela (dentroDaPasta).
+func anexoDoPedido(p pedidoPostar, pasta string) (*anexoSaida, error) {
 	switch {
 	case p.Imagem != "":
-		return lerAnexo("imagem", p.Imagem)
+		return lerAnexo("imagem", p.Imagem, pasta)
 	case p.Video != "":
-		return lerAnexo("video", p.Video)
+		return lerAnexo("video", p.Video, pasta)
 	case p.Documento != "":
-		return lerAnexo("documento", p.Documento)
+		return lerAnexo("documento", p.Documento, pasta)
 	}
 	return nil, nil
 }
 
-func lerAnexo(tipo, caminho string) (*anexoSaida, error) {
+func lerAnexo(tipo, caminho, pasta string) (*anexoSaida, error) {
 	switch tipo {
 	case "imagem":
-		dados, err := lerImagem(caminho)
+		dados, err := lerArquivo("imagem", caminho, imagemMax, pasta)
 		if err != nil {
+			return nil, err
+		}
+		if err := conferirImagem(dados); err != nil {
 			return nil, err
 		}
 		return &anexoSaida{tipo: tipo, dados: dados, mime: http.DetectContentType(dados)}, nil
 	case "video":
-		dados, err := lerArquivo("vídeo", caminho, videoMax)
+		dados, err := lerArquivo("vídeo", caminho, videoMax, pasta)
 		if err != nil {
 			return nil, err
 		}
@@ -99,7 +103,7 @@ func lerAnexo(tipo, caminho string) (*anexoSaida, error) {
 		return &anexoSaida{tipo: tipo, dados: dados, mime: "video/mp4",
 			segundos: v.segundos, largura: v.largura, altura: v.altura}, nil
 	case "documento":
-		dados, err := lerArquivo("documento", caminho, documentoMax)
+		dados, err := lerArquivo("documento", caminho, documentoMax, pasta)
 		if err != nil {
 			return nil, err
 		}
@@ -112,7 +116,7 @@ func lerAnexo(tipo, caminho string) (*anexoSaida, error) {
 	return nil, fmt.Errorf("anexo desconhecido: %q", tipo)
 }
 
-func lerArquivo(oQue, caminho string, teto int64) ([]byte, error) {
+func lerArquivo(oQue, caminho string, teto int64, pasta string) ([]byte, error) {
 	info, err := os.Stat(caminho)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", oQue, err)
@@ -131,6 +135,23 @@ func lerArquivo(oQue, caminho string, teto int64) ([]byte, error) {
 		return nil, fmt.Errorf("%s: %w", oQue, err)
 	}
 	defer f.Close()
+	// Entre conferir o caminho e abrir, alguém com escrita na pasta pode trocar
+	// o arquivo por um link para fora. Então, já aberto, o arquivo tem de ser o
+	// MESMO que o caminho resolve agora, e esse tem de morar na pasta.
+	if pasta != "" {
+		aberto, err := f.Stat()
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", oQue, err)
+		}
+		real, err := dentroDaPasta(pasta, caminho)
+		if err != nil {
+			return nil, err
+		}
+		agora, err := os.Stat(real)
+		if err != nil || !os.SameFile(aberto, agora) {
+			return nil, fmt.Errorf("%s: %s mudou enquanto era lido", oQue, caminho)
+		}
+	}
 	// O teto vale para o que se lê, e não só para o que o Stat disse: um
 	// arquivo que cresce entre os dois não passa.
 	dados, err := io.ReadAll(io.LimitReader(f, teto+1))
@@ -145,14 +166,18 @@ func lerArquivo(oQue, caminho string, teto int64) ([]byte, error) {
 
 // Imagem só JPEG ou PNG, com teto. É também a foto de `canal criar`.
 func lerImagem(caminho string) ([]byte, error) {
-	dados, err := lerArquivo("imagem", caminho, imagemMax)
+	dados, err := lerArquivo("imagem", caminho, imagemMax, "")
 	if err != nil {
 		return nil, err
 	}
+	return dados, conferirImagem(dados)
+}
+
+func conferirImagem(dados []byte) error {
 	if t := http.DetectContentType(dados); t != "image/jpeg" && t != "image/png" {
-		return nil, fmt.Errorf("imagem precisa ser JPEG ou PNG (veio %s)", t)
+		return fmt.Errorf("imagem precisa ser JPEG ou PNG (veio %s)", t)
 	}
-	return dados, nil
+	return nil
 }
 
 func mensagemDeTexto(texto string) *waE2E.Message {
