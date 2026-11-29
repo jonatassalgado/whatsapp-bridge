@@ -31,9 +31,14 @@ func tkhd(largura, altura uint32) []byte {
 	return caixaMP4("tkhd", make([]byte, 76), u32(largura<<16), u32(altura<<16))
 }
 
-func faixaMP4(l, a uint32, entrada []byte) []byte {
+func faixaMP4(l, a uint32, handler string, entrada []byte) []byte {
+	hdlr := caixaMP4("hdlr", make([]byte, 8), []byte(handler), make([]byte, 13))
 	stsd := caixaMP4("stsd", []byte{0, 0, 0, 0}, u32(1), entrada)
-	return caixaMP4("trak", tkhd(l, a), caixaMP4("mdia", caixaMP4("minf", caixaMP4("stbl", stsd))))
+	return caixaMP4("trak", tkhd(l, a), caixaMP4("mdia", hdlr, caixaMP4("minf", caixaMP4("stbl", stsd))))
+}
+
+func avc1(perfil byte) []byte {
+	return caixaMP4("avc1", make([]byte, 78), caixaMP4("avcC", []byte{1, perfil, 0, 30, 0xff}))
 }
 
 // Uma entrada mp4a com o esds dizendo o objectTypeIndication.
@@ -53,42 +58,60 @@ func mp4(marca string, faixas ...[]byte) []byte {
 }
 
 var (
-	videoH264 = faixaMP4(1080, 1920, caixaMP4("avc1", make([]byte, 78)))
-	somAAC    = faixaMP4(0, 0, mp4a(0x40))
+	videoH264 = faixaMP4(1080, 1920, "vide", avc1(100))
+	somAAC    = faixaMP4(0, 0, "soun", mp4a(0x40))
 )
 
-// Guarda: o vídeo que toca em todo celular passa, com a duração e o tamanho.
-func TestConferirVideoH264EAAC(t *testing.T) {
-	v, err := conferirVideo(mp4("isom", videoH264, somAAC))
-	if err != nil {
-		t.Fatalf("MP4 com H.264 e AAC recusado: %v", err)
+// Guarda: os vídeos de verdade, feitos pelo ffmpeg (testdata/video), cada um
+// pelo que ele é. Os que passam tocam em todo celular; os outros, não.
+func TestConferirVideoDoFfmpeg(t *testing.T) {
+	casos := map[string]string{ // arquivo -> trecho da recusa ("" passa)
+		"ok.mp4":       "",
+		"sem-som.mp4":  "",
+		"timecode.mp4": "", // faixa de timecode não toca e não atrapalha
+		"legenda.mp4":  "", // nem a de legenda
+		"hevc.mp4":     "hvc1",
+		"mp3.mp4":      "AAC",
+		"yuv444.mp4":   "perfil 244",
+		"dez-bits.mp4": "perfil 110",
+		"iphone.mov":   "MOV",
 	}
-	if v.segundos != 12 || v.largura != 1080 || v.altura != 1920 {
-		t.Fatalf("lido: %+v (esperava 12 s, 1080×1920)", v)
-	}
-	if _, err := conferirVideo(mp4("mp42", videoH264)); err != nil {
-		t.Fatalf("vídeo sem som foi recusado: %v", err)
+	for nome, recusa := range casos {
+		dados, err := os.ReadFile(filepath.Join("testdata", "video", nome))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := conferirVideo(dados)
+		switch {
+		case recusa == "" && err != nil:
+			t.Errorf("%s: recusado: %v", nome, err)
+		case recusa == "" && (v.largura != 64 || v.altura != 64 || v.segundos != 1):
+			t.Errorf("%s: lido %+v, esperava 64×64 e 1 s", nome, v)
+		case recusa != "" && err == nil:
+			t.Errorf("%s: passou, e não toca em todo celular", nome)
+		case recusa != "" && (!strings.Contains(err.Error(), recusa) || !strings.Contains(err.Error(), "ffmpeg")):
+			t.Errorf("%s: a recusa devia dizer %q e como converter: %v", nome, recusa, err)
+		}
 	}
 }
 
-// Guarda: o que não toca é recusado antes de subir, com o comando que converte.
-func TestConferirVideoRecusaOQueNaoToca(t *testing.T) {
+// Guarda: o que não é MP4, ou mente o tamanho das caixas, é recusado sem pânico.
+func TestConferirVideoMalFormado(t *testing.T) {
+	if v, err := conferirVideo(mp4("isom", videoH264, somAAC)); err != nil || v.segundos != 12 || v.largura != 1080 {
+		t.Fatalf("o MP4 montado à mão: %+v %v", v, err)
+	}
 	casos := map[string][]byte{
-		"HEVC":            mp4("isom", faixaMP4(1080, 1920, caixaMP4("hvc1", make([]byte, 78))), somAAC),
-		"MP3 dentro":      mp4("isom", videoH264, faixaMP4(0, 0, mp4a(0x6B))),
-		"MOV":             mp4("qt  ", videoH264, somAAC),
-		"sem vídeo":       mp4("isom", somAAC),
-		"não é MP4":       []byte("GIF89a isto não é vídeo nenhum"),
-		"caixa mentirosa": append(caixaMP4("ftyp", []byte("isom")), 0xff, 0xff, 0xff, 0xff, 'm', 'o', 'o', 'v'),
+		"sem vídeo":         mp4("isom", somAAC),
+		"vídeo sem avcC":    mp4("isom", faixaMP4(64, 64, "vide", caixaMP4("avc1", make([]byte, 78)))),
+		"não é MP4":         []byte("GIF89a isto não é vídeo nenhum"),
+		"caixa mentirosa":   append(caixaMP4("ftyp", []byte("isom")), 0xff, 0xff, 0xff, 0xff, 'm', 'o', 'o', 'v'),
+		"truncado":          mp4("isom", videoH264)[:40],
+		"esds sem corpo":    mp4("isom", videoH264, faixaMP4(0, 0, "soun", caixaMP4("mp4a", make([]byte, 28), caixaMP4("esds")))),
+		"stsd sem entradas": mp4("isom", faixaMP4(64, 64, "vide", nil)),
 	}
 	for nome, dados := range casos {
-		_, err := conferirVideo(dados)
-		if err == nil {
+		if _, err := conferirVideo(dados); err == nil {
 			t.Errorf("%s: passou como vídeo", nome)
-			continue
-		}
-		if nome == "HEVC" && !strings.Contains(err.Error(), "ffmpeg") {
-			t.Errorf("%s: a recusa devia dizer como converter: %v", nome, err)
 		}
 	}
 }

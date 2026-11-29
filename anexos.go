@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/binary"
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"os"
@@ -21,10 +22,12 @@ import (
 
    O vídeo é o caso delicado. O WhatsApp aceita subir quase qualquer coisa como
    vídeo, e depois o celular não toca: o que toca em todo aparelho é MP4 com
-   vídeo H.264 e, se houver som, AAC. Então a ponte abre as caixas do MP4 (só a
-   biblioteca padrão: são caixas de tamanho e tipo) e confere os codecs. HEVC,
-   VP9, MOV do iPhone e MP3 dentro de MP4 são recusados com o comando do ffmpeg
-   que converte. */
+   vídeo H.264 de 8 bits em 4:2:0 (perfis Baseline, Main ou High) e, se houver
+   som, AAC. Então a ponte abre as caixas do MP4 (só a biblioteca padrão: são
+   caixas de tamanho e tipo) e confere os codecs das faixas de vídeo e de som.
+   HEVC, VP9, H.264 de 10 bits ou 4:4:4, MOV do iPhone e MP3 dentro de MP4 são
+   recusados com o comando do ffmpeg que converte. Faixa de legenda, de
+   timecode ou de metadados não toca e não atrapalha: passa. */
 
 const (
 	imagemMax    = 5 << 20   // 5 MB
@@ -123,7 +126,21 @@ func lerArquivo(oQue, caminho string, teto int64) ([]byte, error) {
 	if info.Size() == 0 {
 		return nil, fmt.Errorf("%s: %s está vazio", oQue, caminho)
 	}
-	return os.ReadFile(caminho)
+	f, err := os.Open(caminho)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", oQue, err)
+	}
+	defer f.Close()
+	// O teto vale para o que se lê, e não só para o que o Stat disse: um
+	// arquivo que cresce entre os dois não passa.
+	dados, err := io.ReadAll(io.LimitReader(f, teto+1))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", oQue, err)
+	}
+	if int64(len(dados)) > teto {
+		return nil, fmt.Errorf("%s com mais de %d bytes; o teto é %d", oQue, teto, teto)
+	}
+	return dados, nil
 }
 
 // Imagem só JPEG ou PNG, com teto. É também a foto de `canal criar`.
@@ -194,7 +211,7 @@ type videoVisto struct {
 	largura, altura uint32
 }
 
-const converterVideo = "converta com: ffmpeg -i entrada -c:v libx264 -pix_fmt yuv420p -c:a aac -movflags +faststart saida.mp4"
+const converterVideo = "converta com: ffmpeg -i entrada -map 0:v:0 -map 0:a:0? -c:v libx264 -pix_fmt yuv420p -c:a aac -movflags +faststart saida.mp4"
 
 func conferirVideo(dados []byte) (videoVisto, error) {
 	var v videoVisto
@@ -224,22 +241,21 @@ func conferirVideo(dados []byte) (videoVisto, error) {
 		if trak.tipo != "trak" {
 			continue
 		}
-		codec, l, a, err := faixa(trak.dados)
-		if err != nil {
-			return v, err
-		}
-		switch codec {
-		case "avc1", "avc3":
+		f := faixa(trak.dados)
+		switch f.tipo {
+		case "vide":
+			if f.problema != "" {
+				return v, fmt.Errorf("%s: não toca em todo celular, e o WhatsApp quer H.264 de 8 bits; %s", f.problema, converterVideo)
+			}
 			temVideo = true
 			if v.largura == 0 {
-				v.largura, v.altura = l, a
+				v.largura, v.altura = f.largura, f.altura
 			}
-		case "aac":
-		case "":
-			// faixa sem amostra que se conheça (texto, metadados): não toca, não atrapalha
-		default:
-			return v, fmt.Errorf("o codec %s não toca em todo celular: o WhatsApp quer vídeo H.264 e som AAC; %s",
-				codec, converterVideo)
+		case "soun":
+			if f.problema != "" {
+				return v, fmt.Errorf("%s: o WhatsApp quer som AAC; %s", f.problema, converterVideo)
+			}
+			// legenda (text, sbtl), timecode (tmcd), metadados: não tocam, não atrapalham
 		}
 	}
 	if !temVideo {
@@ -319,46 +335,121 @@ func duracao(mvhd []byte) uint32 {
 		}
 		escala, dur = uint64(binary.BigEndian.Uint32(mvhd[12:16])), uint64(binary.BigEndian.Uint32(mvhd[16:20]))
 	}
-	if escala == 0 {
+	// Duração toda em uns é "desconhecida"; e um vídeo de mais de um dia não é
+	// vídeo de WhatsApp: em vez de transbordar, a duração fica de fora.
+	if escala == 0 || dur/escala > 86400 {
 		return 0
 	}
 	return uint32((dur + escala/2) / escala)
 }
 
-// O codec da faixa ("avc1", "aac", o tipo cru da entrada, ou "" quando não há
-// entrada), e a largura e a altura do tkhd.
-func faixa(trak []byte) (codec string, largura, altura uint32, err error) {
+// O que uma faixa diz de si: o tipo (vide, soun, text, tmcd…, do hdlr), a
+// largura e a altura do tkhd, e, nas faixas de vídeo e de som, o que impede de
+// tocar ("" quando nada).
+type faixaVista struct {
+	tipo            string
+	largura, altura uint32
+	problema        string
+}
+
+func faixa(trak []byte) faixaVista {
+	var f faixaVista
 	if tkhd := descer(trak, "tkhd"); len(tkhd) >= 8 {
 		// Os dois últimos campos do tkhd são largura e altura, em ponto fixo 16.16.
-		largura = binary.BigEndian.Uint32(tkhd[len(tkhd)-8:]) >> 16
-		altura = binary.BigEndian.Uint32(tkhd[len(tkhd)-4:]) >> 16
+		f.largura = binary.BigEndian.Uint32(tkhd[len(tkhd)-8:]) >> 16
+		f.altura = binary.BigEndian.Uint32(tkhd[len(tkhd)-4:]) >> 16
 	}
+	// hdlr: versão e flags (4), pre_defined (4), handler_type (4).
+	if hdlr := descer(trak, "mdia", "hdlr"); len(hdlr) >= 12 {
+		f.tipo = string(hdlr[8:12])
+	}
+	if f.tipo != "vide" && f.tipo != "soun" {
+		return f
+	}
+	entrada, ok := primeiraEntrada(trak)
+	if !ok {
+		f.problema = "faixa sem a descrição do codec"
+		return f
+	}
+	if f.tipo == "vide" {
+		f.problema = problemaDoVideo(entrada)
+	} else {
+		f.problema = problemaDoSom(entrada)
+	}
+	return f
+}
+
+func primeiraEntrada(trak []byte) (caixa, bool) {
 	stsd := descer(trak, "mdia", "minf", "stbl", "stsd")
 	if len(stsd) < 8 {
-		return "", largura, altura, nil
+		return caixa{}, false
 	}
 	entradas, err := lerCaixas(stsd[8:]) // versão e flags (4), número de entradas (4)
 	if err != nil || len(entradas) == 0 {
-		return "", largura, altura, err
+		return caixa{}, false
 	}
-	e := entradas[0]
-	if e.tipo != "mp4a" {
-		return strings.TrimSpace(e.tipo), largura, altura, nil
-	}
-	if aac(e.dados) {
-		return "aac", largura, altura, nil
-	}
-	return "de áudio que não é AAC (MP3?)", largura, altura, nil
+	return entradas[0], true
 }
 
-// A entrada mp4a tem 28 bytes fixos e, depois, as caixas filhas; o esds diz o
-// codec no objectTypeIndication: 0x40 é AAC (MPEG-4), 0x66 a 0x68 é AAC do
-// MPEG-2. O QuickTime às vezes embrulha o esds numa caixa wave.
+/* O H.264 que todo celular decodifica é o de 8 bits em 4:2:0, e o perfil diz
+   isso: o byte 1 do avcC. Baseline (66), Main (77), Extended (88) e High (100)
+   passam; High 10 (110), 4:2:2 (122), 4:4:4 (244) e CAVLC 4:4:4 (44) são os que
+   saem de gravação de tela e de sequência de imagens sem -pix_fmt yuv420p, e
+   que o celular recebe e não toca. */
+
+func problemaDoVideo(e caixa) string {
+	if e.tipo != "avc1" && e.tipo != "avc3" {
+		return "o codec " + strings.TrimSpace(e.tipo)
+	}
+	// Entrada visual: 78 bytes fixos, depois as caixas filhas (avcC, pasp…).
+	if len(e.dados) < 78 {
+		return "H.264 sem a configuração do codec"
+	}
+	filhas, err := lerCaixas(e.dados[78:])
+	if err != nil {
+		return "H.264 com a configuração ilegível"
+	}
+	avcC := achar(filhas, "avcC")
+	if len(avcC) < 2 {
+		return "H.264 sem a configuração do codec"
+	}
+	switch perfil := avcC[1]; perfil {
+	case 66, 77, 88, 100:
+		return ""
+	default:
+		return fmt.Sprintf("H.264 no perfil %d (10 bits, 4:2:2 ou 4:4:4)", perfil)
+	}
+}
+
+func problemaDoSom(e caixa) string {
+	if e.tipo != "mp4a" {
+		return "o som " + strings.TrimSpace(e.tipo)
+	}
+	if aac(e.dados) {
+		return ""
+	}
+	return "o som não é AAC (MP3?)"
+}
+
+// A entrada mp4a tem 28 bytes fixos (mais 16 na versão 1 e 36 na versão 2 do
+// QuickTime) e, depois, as caixas filhas; o esds diz o codec no
+// objectTypeIndication: 0x40 é AAC (MPEG-4), 0x66 a 0x68 é AAC do MPEG-2. O
+// QuickTime às vezes embrulha o esds numa caixa wave.
 func aac(mp4a []byte) bool {
 	if len(mp4a) < 28 {
 		return false
 	}
-	filhas, err := lerCaixas(mp4a[28:])
+	fixo := 28
+	switch binary.BigEndian.Uint16(mp4a[8:10]) {
+	case 1:
+		fixo += 16
+	case 2:
+		fixo += 36
+	}
+	if len(mp4a) < fixo {
+		return false
+	}
+	filhas, err := lerCaixas(mp4a[fixo:])
 	if err != nil {
 		return false
 	}
