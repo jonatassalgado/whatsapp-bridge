@@ -63,6 +63,6 @@ jobs:
       - name: regras de dependência
         run: |
           fora=$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./transcricao/... \
-            | grep -v -e '^$' -e '^github.com/kapstanhq/whatsapp-reader/transcricao' || true)
+            | grep -v -e '^$' -e '^github.com/jonatassalgado/whatsapp-bridge/transcricao' || true)
           test -z "$fora" || { echo "transcricao importa fora da biblioteca padrão:"; echo "$fora"; exit 1; }
-          ! go list -deps ./midia/... | grep '^github.com/kapstanhq/whatsapp-reader/transcricao'
+          ! go list -deps ./midia/... | grep '^github.com/jonatassalgado/whatsapp-bridge/transcricao'

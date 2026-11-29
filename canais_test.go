@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -408,17 +409,23 @@ func TestLerSerieConfereAsImagens(t *testing.T) {
 		os.WriteFile(f, []byte(corpo), 0o600)
 		return f
 	}
-	itens, err := lerSerie(escreve(`[{"texto": "a"}, {"imagem": "`+png+`"}]`), &regrasCanal)
+	itens, err := lerSerie(escreve(`[{"texto": "a"}, {"imagem": `+jsonDe(png)+`}]`), &regrasCanal)
 	if err != nil || len(itens) != 2 || itens[1].Imagem != png {
 		t.Fatalf("série válida: %+v %v", itens, err)
 	}
-	_, err = lerSerie(escreve(`[{"texto": "a"}, {"imagem": "`+filepath.Join(dir, "falta.png")+`"}]`), &regrasCanal)
+	_, err = lerSerie(escreve(`[{"texto": "a"}, {"imagem": `+jsonDe(filepath.Join(dir, "falta.png"))+`}]`), &regrasCanal)
 	if err == nil || !strings.Contains(err.Error(), "item 2") {
 		t.Fatalf("imagem que não existe devia parar antes de postar, nomeando o item 2: %v", err)
 	}
 	if _, err := lerSerie(filepath.Join(dir, "nao-existe.json"), &regrasCanal); err == nil {
 		t.Fatal("arquivo que não existe passou")
 	}
+}
+
+// O caminho como string JSON: no Windows ele tem \, que no JSON é escape.
+func jsonDe(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }
 
 // O daemon de mentira do teste: responde item a item, como o `canal postar` responderia.

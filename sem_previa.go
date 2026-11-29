@@ -181,7 +181,12 @@ func conferirPedido(p pedidoPostar, r *regrasSemPrevia) error {
 	if n := len([]rune(p.Texto)); n > textoSemPreviaMax {
 		return fmt.Errorf("texto com %d caracteres; o teto é %d", n, textoSemPreviaMax)
 	}
-	// O daemon roda em outra pasta: caminho relativo apontaria para o lugar errado.
+	return nil
+}
+
+// O daemon roda em outra pasta: caminho relativo apontaria para o lugar errado.
+// Só o daemon confere (a linha de comando torna os caminhos absolutos antes).
+func caminhosAbsolutos(p pedidoPostar) error {
 	for _, c := range []string{p.Imagem, p.Video, p.Documento} {
 		if c != "" && !filepath.IsAbs(c) {
 			return fmt.Errorf("o caminho do anexo precisa ser absoluto: %q", c)
@@ -198,6 +203,9 @@ func (s *SemPrevia) postar(ctx context.Context, m modoSemPrevia, p pedidoPostar)
 	r := m.regras()
 	p.aparar()
 	if err := conferirPedido(p, r); err != nil {
+		return nil, err
+	}
+	if err := caminhosAbsolutos(p); err != nil {
 		return nil, err
 	}
 
